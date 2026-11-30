@@ -70,7 +70,13 @@ def university_news():
         raise ValueError("University newsroom listing has no release links")
     entries = []
     for url in releases[:6]:
-        page = university_page(url)
+        try:
+            page = university_page(url)
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code not in (404, 410):
+                raise
+            logger.warning("university_release_removed", url=url, status=exc.response.status_code)
+            continue
         title = page.select_one("main h1")
         label = next((n for n in page.select("main h2.small-text")
                       if n.get_text(strip=True) == "Published"), None)
@@ -84,6 +90,8 @@ def university_news():
         paragraphs = [node.get_text(" ", strip=True) for node in body.select("p, li")]
         entries.append(feedparser.FeedParserDict(title=title.get_text(" ", strip=True),
                        link=url, published=stamp.isoformat(), summary="\n\n".join(paragraphs)))
+    if not entries:
+        raise ValueError("No listed university release is available")
     return feedparser.FeedParserDict(bozo=False, entries=entries, feed={"title": "University of Mississippi News"})
 
 def parse_feed(url: str) -> Optional[dict[str, Any]]:

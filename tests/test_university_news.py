@@ -1,4 +1,6 @@
 from bs4 import BeautifulSoup
+import pytest
+import requests
 from rss_to_wp.feeds import parser
 from rss_to_wp.feeds.filter import parse_entry_date
 
@@ -52,3 +54,30 @@ def test_newsroom_uses_live_feed_entry_point_and_only_release_text(monkeypatch):
     assert [e.link for e in feed.entries] == [url]
     assert parser.get_entry_content(feed.entries[0]) == "Volunteers distributed food."
     assert parse_entry_date(feed.entries[0]).date().isoformat() == "2026-11-15"
+
+
+@pytest.mark.parametrize("status", [404, 410, 503])
+def test_newsroom_keeps_available_releases_when_a_listed_story_is_gone(monkeypatch, status):
+    missing = parser.UNIVERSITY_NEWS + "2026/11/removed/index.html"
+    available = parser.UNIVERSITY_NEWS + "2026/11/campus-concert/index.html"
+    links = [missing, available]
+
+    def page(url):
+        if url == parser.UNIVERSITY_NEWS:
+            anchors = "".join(f'<a href="{link}">News</a>' for link in links)
+            return BeautifulSoup(f"<main>{anchors}</main>", "html.parser")
+        if url == missing:
+            response = requests.Response()
+            response.url, response.status_code = url, status
+            response.raise_for_status()
+        return BeautifulSoup('<main><h1>Campus concert</h1><h2 class="small-text">Published</h2>'
+                             '<div>November 30, 2026</div><section class="news-content">'
+                             '<div class="wysiwyg"><p>The concert opens Friday.</p></div></section></main>', "html.parser")
+
+    monkeypatch.setattr(parser, "university_page", page)
+    if status == 503:
+        assert parser.parse_feed(parser.UNIVERSITY_NEWS) is None
+    else:
+        assert [entry.link for entry in parser.university_news().entries] == [available]
+        links.remove(available)
+        assert parser.parse_feed(parser.UNIVERSITY_NEWS) is None
