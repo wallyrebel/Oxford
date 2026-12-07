@@ -79,7 +79,8 @@ For a series of figures, give the period and geography. If describing a trend th
 the latest month, include the last observation. Check the excerpt against the body.
 Do not imply an interview or a spokesperson if the source is a social post. Keep claims
 as attributed claims and allegations as allegations. Never expand OSD to another city.
-Dates in the source are event dates; the RSS timestamp may be a fetch/update time.
+Keep the source's announcement date, application or ticket deadline, and event date
+attached to their respective facts. The RSS timestamp may be a fetch/update time.
 Do not guess the calendar year, translate 'tomorrow' into a date without verified
 context, invent a reopening date, or add boilerplate such as 'officials will provide
 updates', 'no further details', community impact or generic background not in the source.
@@ -105,7 +106,11 @@ against the ORIGINAL source, not just the extracted facts. Approve only if every
 claim is supported, clearly attributed, internally consistent and understandable on its
 own. Reject invented details, unsupported acronym expansions, wrong locations or dates,
 unwarranted certainty, misleading headline, padding, repetition, scraper failures,
-future promises, invented speakers/quotes, or expired relative wording presented as current.
+unsupported promises, invented speakers/quotes, or expired relative wording presented as current.
+Compare the announcement date to checked_at_oxford separately from the dates it
+announces. An announcement already issued can report a later deadline or scheduled
+event. Require source support for each date and its role. Reject an account that
+says a future event already happened or that an expired deadline is still open.
 Check weekday/date consistency and school reopening dates. The RSS timestamp is not proof
 of the event date or source publication date. Do not penalize a complete useful short
 announcement solely for being below the soft word target. If uncertain, approved=false.
