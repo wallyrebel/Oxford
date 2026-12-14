@@ -61,6 +61,9 @@ not evidence that every named school or organization participated in the event.
 The source_url may establish the source platform (for example, a Facebook post).
 Use checked_at_oxford only to interpret timing in Oxford, Mississippi. Compare
 local event hours to this local clock. The check time is not the event time.
+The check timestamps are private editing metadata. Leave them out of every
+headline, excerpt and paragraph, including any "as of" or time-remaining claim.
+Report deadlines using the date and clock time stated in the original notice.
 """
 EXTRACT_PROMPT = BOUNDARY + """Extract only concrete facts supported by the ORIGINAL source.
 For each fact, evidence MUST be a verbatim, contiguous excerpt from original_title,
