@@ -78,6 +78,10 @@ A complete short school notice or public service announcement can be usable.
 """
 WRITE_PROMPT = BOUNDARY + """Write an accurate AP-style local news article using supported
 facts only. Use a clear, specific headline and attribution to the actual named source.
+For a university report, name the university as the source. Use the exact program,
+school and team names in the evidence. Include the participants' names when supplied.
+Omit the distribution website from the prose when it is credited in the source link.
+Paraphrase in your own words and use short quotes sparingly.
 When a record combines sources, name the source of each part. Distinguish the
 organizer's event listing from what a linked registration form showed on its check date.
 For a series of figures, give the period and geography. If describing a trend through

@@ -6,6 +6,7 @@ from rss_to_wp.cli import process_feed
 from rss_to_wp.config import FeedConfig
 from rss_to_wp.feeds import parser
 from rss_to_wp.feeds.filter import parse_entry_date
+from rss_to_wp.images.downloader import stock_query
 from rss_to_wp.storage import DedupeStore
 from rss_to_wp.university import SYNDICATOR, UM_AUTHOR
 from rss_to_wp.wordpress.client import WordPressClient
@@ -123,6 +124,14 @@ def test_old_university_releases_are_not_downloaded(monkeypatch):
     get_page = author_feed(monkeypatch, fresh=False)
     assert parser.parse_feed(parser.UNIVERSITY_NEWS).entries == []
     assert get_page.call_count == 1
+
+
+def test_campus_images_use_the_approved_subject():
+    feed = "University of Mississippi News"
+    assert stock_query("Major gift", feed, "A new catering kitchen") == "catering kitchen"
+    assert stock_query("Top finish", feed, "Student futures trading team") == "financial trading chart"
+    assert stock_query("Model frogs in classrooms", feed) == "frog"
+    assert stock_query("Oxford hours", "Mississippi Blood Services Oxford notices") == "blood donation"
 
 
 @pytest.mark.parametrize("reverse", [False, True])

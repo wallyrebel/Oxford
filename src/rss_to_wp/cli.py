@@ -438,7 +438,8 @@ def process_entry(
     # Fallback to stock photos
     if not image_url:
         fallback = find_fallback_image(
-            title=title,
+            title=rewritten["headline"],
+            excerpt=rewritten["excerpt"],
             feed_name=feed_config.name,
             pexels_key=settings.pexels_api_key,
             unsplash_key=settings.unsplash_access_key,

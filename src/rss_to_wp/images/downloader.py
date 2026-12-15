@@ -155,11 +155,32 @@ def extract_keywords(text: str, max_words: int = 5) -> str:
     return " ".join(unique_keywords)
 
 
+def stock_query(title: str, feed_name: str, excerpt: str = "") -> str:
+    """Use a concrete subject when an announcement has a promotional headline."""
+    text = f"{title} {excerpt}".casefold()
+    if feed_name == "Mississippi Blood Services Oxford notices":
+        return "blood donation"
+    if feed_name == "University of Mississippi News":
+        for phrase, query in (
+            ("trading challenge", "financial trading chart"),
+            ("futures trading", "financial trading chart"),
+            ("catering", "catering kitchen"),
+            ("frog", "frog"),
+            ("scholarship", "college graduation"),
+            ("library", "university library"),
+            ("clinical trial", "medical research"),
+        ):
+            if re.search(rf"\b{phrase}s?\b", text):
+                return query
+    return extract_keywords(f"{title} {feed_name}") or "news"
+
+
 def find_fallback_image(
     title: str,
     feed_name: str,
     pexels_key: Optional[str] = None,
     unsplash_key: Optional[str] = None,
+    excerpt: str = "",
 ) -> Optional[dict]:
     """Find a fallback image from stock photo providers.
 
@@ -170,6 +191,7 @@ def find_fallback_image(
         feed_name: Feed name for additional context.
         pexels_key: Pexels API key (optional).
         unsplash_key: Unsplash access key (optional).
+        excerpt: Approved article summary for choosing a subject.
 
     Returns:
         Dictionary with url, photographer, source, alt_text, or None.
@@ -178,11 +200,7 @@ def find_fallback_image(
         logger.warning("no_fallback_providers_configured")
         return None
 
-    # Build search query from title and feed name
-    query = extract_keywords(f"{title} {feed_name}")
-
-    if not query:
-        query = "news"  # Fallback to generic news
+    query = stock_query(title, feed_name, excerpt)
 
     logger.info("fallback_image_search", query=query)
 

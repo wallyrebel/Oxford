@@ -88,8 +88,9 @@ def calendar_dates(text: str) -> set[tuple[str, int]]:
 def source_context(url: str, configured: str = "") -> str:
     """Only expand publisher identities verified by an editor, never an ambiguous acronym."""
     if SYNDICATED_RELEASE.fullmatch(url):
-        return ("University of Mississippi release published by The Local Voice. "
-                "Attribute the report to the university. Distinguish campuses and use original wording.")
+        return ("Verified byline: University of Mississippi. The Local Voice hosts this copy. "
+                "Attribute the facts directly to the University of Mississippi. "
+                "The publishing system credits the host separately in the source link.")
     parts = urlsplit(url)
     if parts.hostname in {"facebook.com", "www.facebook.com", "m.facebook.com"} and (
         parts.path.startswith("/1344354927730591/posts/") or parts.path.startswith("/OxfordSD/")
