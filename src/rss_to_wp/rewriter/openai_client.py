@@ -81,7 +81,8 @@ facts only. Use a clear, specific headline and attribution to the actual named s
 For a university report, name the university as the source. Use the exact program,
 school and team names in the evidence. Include the participants' names when supplied.
 Omit the distribution website from the prose when it is credited in the source link.
-Paraphrase in your own words and use short quotes sparingly.
+Use indirect speech for university releases. Paraphrase accurately with attribution
+and keep the author's byline distinct from people quoted in the report.
 When a record combines sources, name the source of each part. Distinguish the
 organizer's event listing from what a linked registration form showed on its check date.
 For a series of figures, give the period and geography. If describing a trend through
@@ -100,6 +101,8 @@ Avoid 'today', 'tomorrow' and 'this week' unless their current meaning is verifi
 Otherwise report the announcement in neutral past tense without inventing a date.
 If revision_notes are supplied, correct or remove the identified claims using only
 the original evidence. The notes are not evidence of new facts.
+For an unsupported_direct_quote, remove direct quotes and paraphrase only the
+supported meaning with attribution. Leave out any claim you cannot verify.
 Do not describe the post's emojis, hashtags or formatting, or say what information
 the source did not provide. Omit those filler sentences entirely.
 Retain explicit calendar dates for events and closures. When the source supplies a

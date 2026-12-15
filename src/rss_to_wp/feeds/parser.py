@@ -119,18 +119,27 @@ def verified_release(item, stamp):
     page = university_page(item.link)
     canonical = page.select_one('link[rel="canonical"][href]')
     published = page.select_one('meta[property="article:published_time"][content]')
-    author = page.select_one("article .byline a[href]")
-    title = page.select_one("h1")
+    # Related stories also have bylines, so bind every field to the title's own article.
+    title = page.select_one("article header.entry-header h1")
+    article = title.find_parent("article") if title else None
+    if not article:
+        raise ValueError("Missing university release headline")
+    author = article.select_one("header.entry-header .byline a[href]")
+    content = article.select_one(".entry-content")
+    if not content:
+        raise ValueError("Missing university release text")
     # Lists inside the release often carry the only names of award winners or team members.
-    blocks = page.select("article .entry-content > p.wp-block-paragraph, "
-                         "article .entry-content > :is(ul, ol).wp-block-list > li")
+    blocks = content.select(":scope > p.wp-block-paragraph, :scope > :is(ul, ol).wp-block-list > li, "
+                            ":scope > :is(h2, h3).wp-block-heading")
     paragraphs = [block.get_text().strip() for block in blocks]
     if (not canonical or canonical["href"] != item.link or not published
             or pendulum.parse(published["content"]) != stamp
             or not author or author["href"] != UM_AUTHOR or author.get_text(strip=True) != UM_BYLINE
-            or not title or title.get_text().strip() != unescape(item.title)
+            or title.get_text().strip() != unescape(item.title)
             or not any(p.name == "p" and p.get_text(strip=True) for p in blocks)):
         raise ValueError("University release metadata or body could not be verified")
+    # Keep the verified source credit in the extract, alongside the reporter's byline.
+    paragraphs.insert(0, "Byline: " + author.get_text(strip=True))
     return feedparser.FeedParserDict(
         title=title.get_text().strip(), link=item.link, published=item.published,
         published_parsed=item.published_parsed, summary="\n\n".join(paragraphs))
