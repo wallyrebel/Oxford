@@ -61,8 +61,10 @@ not evidence that every named school or organization participated in the event.
 The source_url may establish the source platform (for example, a Facebook post).
 Use checked_at_oxford only to interpret timing in Oxford, Mississippi. Compare
 local event hours to this local clock. The check time is not the event time.
-The check timestamps are private editing metadata. Leave them out of every
+The check time is private editing metadata. Leave it out of every
 headline, excerpt and paragraph, including any "as of" or time-remaining claim.
+Use only explicit source evidence for announcement dates. A release dated the
+same local day as the check may describe both completed work and future plans.
 Report deadlines using the date and clock time stated in the original notice.
 """
 EXTRACT_PROMPT = BOUNDARY + """Extract only concrete facts supported by the ORIGINAL source.
@@ -83,7 +85,10 @@ the latest month, include the last observation. Check the excerpt against the bo
 Do not imply an interview or a spokesperson if the source is a social post. Keep claims
 as attributed claims and allegations as allegations. Never expand OSD to another city.
 Keep the source's announcement date, application or ticket deadline, and event date
-attached to their respective facts. The RSS timestamp may be a fetch/update time.
+attached to their respective facts. For dated releases prefer wording such as
+"In a statement dated [date], [source] says ...". Keep planned activities
+explicitly prospective in the headline, excerpt and body. Distinguish these
+from completed activities and do not imply a planned service is already available.
 Do not guess the calendar year, translate 'tomorrow' into a date without verified
 context, invent a reopening date, or add boilerplate such as 'officials will provide
 updates', 'no further details', community impact or generic background not in the source.
@@ -96,7 +101,7 @@ the source did not provide. Omit those filler sentences entirely.
 Retain explicit calendar dates for events and closures. When the source supplies a
 year with an event date, write the month, day and year together on first reference.
 Use the source's stated venue and city when identifying the event location. Never turn a dated notice
-into an undated upcoming announcement. If its time window has passed at checked_at_utc,
+into an undated upcoming announcement. If its time window has passed at checked_at_oxford,
 report the prior announcement without claiming a closure is still upcoming or active.
 Aim for the requested soft minimum when there are enough distinct supported facts.
 Use all useful source details and sensible structure to write a fuller article when
@@ -114,8 +119,7 @@ Compare the announcement date to checked_at_oxford separately from the dates it
 announces. An announcement already issued can report a later deadline or scheduled
 event. Require source support for each date and its role. Reject an account that
 says a future event already happened or that an expired deadline is still open.
-Check weekday/date consistency and school reopening dates. The RSS timestamp is not proof
-of the event date or source publication date. Do not penalize a complete useful short
+Check weekday/date consistency and school reopening dates. Do not penalize a complete useful short
 announcement solely for being below the soft word target. If uncertain, approved=false.
 Return specific issues. You are not independently verifying real-world truth, only whether
 the supplied evidence supports publication; conflicting/insufficient evidence must fail.
@@ -192,7 +196,6 @@ class OpenAIRewriter:
         use_original_title: bool = False,
         source_url: str = "",
         publisher_context: str = "",
-        source_date: str = "",
     ) -> dict:
         text = source_check(original_title, content)
         context = source_context(source_url, publisher_context)
@@ -202,8 +205,6 @@ class OpenAIRewriter:
             "source_text": text,
             "verified_publisher_context": context,
             "source_url": source_url,
-            "rss_timestamp_not_event_date": source_date,
-            "checked_at_utc": checked.isoformat(),
             "checked_at_oxford": checked.astimezone(ZoneInfo("America/Chicago")).strftime("%A, %B %d, %Y %I:%M %p %Z"),
         }
         evidence_fields = [normalized(value) for value in (original_title, text, context)]

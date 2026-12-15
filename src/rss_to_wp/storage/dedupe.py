@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from rss_to_wp.config import get_data_dir
+from rss_to_wp.university import release_slug, same_release
 from rss_to_wp.utils import get_logger
 
 logger = get_logger("storage.dedupe")
@@ -142,12 +143,17 @@ class DedupeStore:
 
     def is_source_processed(self, source_url: str) -> bool:
         with self._get_connection() as conn:
-            return (
-                conn.execute(
-                    "SELECT 1 FROM processed_entries WHERE entry_link = ?", (source_url,)
-                ).fetchone()
-                is not None
+            if conn.execute("SELECT 1 FROM processed_entries WHERE entry_link = ?", (source_url,)).fetchone():
+                return True
+            slug = release_slug(source_url)
+            if not slug:
+                return False
+            # Include records written before the second distribution route existed.
+            links = conn.execute(
+                "SELECT entry_link FROM processed_entries WHERE entry_link LIKE 'https://olemiss.edu/news/%' "
+                "OR entry_link LIKE 'https://www.thelocalvoice.net/oxford/%'"
             )
+            return any(same_release(slug, row[0]) for row in links)
 
     def is_rejected(self, entry_key: str, fingerprint: str) -> bool:
         with self._get_connection() as conn:

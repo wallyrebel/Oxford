@@ -32,6 +32,17 @@ illustration label and are not represented as images of the reported event.
 
 ## Publishing cadence and safeguards
 
+- Oxford tries the university newsroom first. On HTTP 403 it checks the
+  [University of Mississippi author feed](https://www.thelocalvoice.net/oxford/author/university-of-mississippi/feed/).
+  Each release must match the article's canonical link, byline, title and publication
+  timestamp. Only the release text is used. Posts credit both the university and
+  The Local Voice. Both source paths are checked for duplicates in SQLite and WordPress.
+- The blood service reader keeps only dated schedules for the Oxford address,
+  including weekday ranges and closures. A verified feed with no qualifying items
+  is an idle check. Retrieval or validation failures are logged separately.
+- Date and time checks use Oxford local time. Feed timestamps control eligibility
+  and do not supply announcement or event dates to the writer.
+
 - Checks run four times per hour at minutes 7, 22, 37 and 52 UTC, allowing multiple
   articles daily when valid fresh sources are available. There is no one-post-per-day cap.
 - Up to five approved stories per feed per run. Duplicates and rejected sources do

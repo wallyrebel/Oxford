@@ -21,7 +21,6 @@ from rss_to_wp.feeds import (
     get_entry_content,
     get_entry_link,
     get_entry_title,
-    parse_entry_date,
     parse_feed,
     pick_entries,
 )
@@ -258,8 +257,8 @@ def process_feed(
     errors = 0
 
     # Parse feed
-    feed = parse_feed(feed_config.url)
-    if not feed or not feed.entries:
+    feed = parse_feed(feed_config.url, hours=hours)
+    if feed is None or (not feed.entries and not getattr(feed, "filtered", False)):
         logger.warning("feed_empty_or_failed", name=feed_config.name)
         return (0, 0, 1)
 
@@ -411,7 +410,6 @@ def process_entry(
         use_original_title=feed_config.use_original_title,
         source_url=link,
         publisher_context=feed_config.publisher_context,
-        source_date=str(parse_entry_date(entry) or ""),
     )
 
     if not rewritten:

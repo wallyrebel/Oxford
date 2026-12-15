@@ -6,6 +6,7 @@ import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
+from rss_to_wp.university import SYNDICATED_RELEASE
 
 
 class EditorialSkipError(ValueError):
@@ -86,6 +87,9 @@ def calendar_dates(text: str) -> set[tuple[str, int]]:
 
 def source_context(url: str, configured: str = "") -> str:
     """Only expand publisher identities verified by an editor, never an ambiguous acronym."""
+    if SYNDICATED_RELEASE.fullmatch(url):
+        return ("University of Mississippi release published by The Local Voice. "
+                "Attribute the report to the university. Distinguish campuses and use original wording.")
     parts = urlsplit(url)
     if parts.hostname in {"facebook.com", "www.facebook.com", "m.facebook.com"} and (
         parts.path.startswith("/1344354927730591/posts/") or parts.path.startswith("/OxfordSD/")

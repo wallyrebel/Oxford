@@ -10,6 +10,7 @@ from typing import Optional
 import requests
 
 from rss_to_wp.rewriter.quality import canonical_source
+from rss_to_wp.university import SYNDICATED_RELEASE, release_slug, same_release
 from rss_to_wp.utils import get_logger
 from rss_to_wp.wordpress.media import wp_upload_media
 
@@ -118,26 +119,28 @@ class WordPressClient:
         self._rate_limit()
 
         try:
-            # Search for posts containing the source URL
+            # Use the common portion of both paths, then verify the full linked slug.
+            slug = release_slug(canonical_source(source_url))
+            search = max(re.split(r"\b[a-z]-[a-z]\b|\bus\b", slug), key=len).strip("-") if slug else ""
             response = self.session.get(
                 self._api_url("posts"),
                 params={
-                    "search": source_url,
+                    "search": search or source_url,
                     "status": "any",
-                    "per_page": 5,
+                    "per_page": 50 if slug else 5,
                 },
                 timeout=(10, 30),
             )
             response.raise_for_status()
             posts = response.json()
 
-            # Check if any post actually contains this exact URL
             for post in posts:
                 content = post.get("content", {}).get("rendered", "")
-                if canonical_source(source_url) in [
+                links = [
                     canonical_source(unescape(u))
                     for u in re.findall(r'href=["\'](https?://[^"\']+)["\']', content)
-                ]:
+                ]
+                if canonical_source(source_url) in links or any(same_release(slug, link) for link in links):
                     logger.info(
                         "duplicate_found_by_source_url",
                         source_url=source_url[:60],
@@ -354,7 +357,9 @@ class WordPressClient:
 
         # Add source attribution to content
         if source_url:
-            source_html = f'\n\n<p><em>Source: <a href="{escape(source_url, quote=True)}" target="_blank" rel="noopener">Original source announcement</a></em></p>'
+            label = ("University of Mississippi via The Local Voice"
+                     if SYNDICATED_RELEASE.fullmatch(source_url) else "Original source announcement")
+            source_html = f'\n\n<p><em>Source: <a href="{escape(source_url, quote=True)}" target="_blank" rel="noopener">{label}</a></em></p>'
             content = content + source_html
 
         post_data = {

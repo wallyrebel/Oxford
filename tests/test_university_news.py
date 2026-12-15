@@ -1,12 +1,17 @@
 from bs4 import BeautifulSoup
+from unittest.mock import Mock
 import pytest
 import requests
+from rss_to_wp.cli import process_feed
+from rss_to_wp.config import FeedConfig
 from rss_to_wp.feeds import parser
 from rss_to_wp.feeds.filter import parse_entry_date
+from rss_to_wp.storage import DedupeStore
+from rss_to_wp.university import SYNDICATOR, UM_AUTHOR
+from rss_to_wp.wordpress.client import WordPressClient
 
 
 def test_manual_public_records_revision_only_changes_that_feed_fetch(monkeypatch):
-    from unittest.mock import Mock
     revision = "a" * 40
     fetch = Mock(return_value=parser.feedparser.FeedParserDict(bozo=False, entries=[]))
     monkeypatch.setattr(parser.feedparser, "parse", fetch)
@@ -40,6 +45,100 @@ def test_blood_service_preserves_rss_publication_date(monkeypatch):
     entry, = parser.parse_feed(parser.BLOOD_NEWS).entries
     assert parse_entry_date(entry).isoformat() == "2026-11-22T12:00:06+00:00"
     assert "9 AM to 2:30 PM" in entry.summary and "Flowood" not in entry.summary and "Giveaway" not in entry.summary
+
+
+def donor_feed(monkeypatch, body):
+    xml = f"""<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+        <item><title>Hours</title><link>https://msblood.com/holiday/</link>
+        <pubDate>Sat, 12 Dec 2026 12:00:00 GMT</pubDate>
+        <content:encoded><![CDATA[{body}]]></content:encoded></item></channel></rss>"""
+    monkeypatch.setattr(parser.requests, "get", Mock(return_value=Mock(status_code=200, content=xml.encode())))
+
+
+@pytest.mark.parametrize("dash", ["–", "—", "-", " through "])
+def test_oxford_hours_include_the_complete_range_and_closures(monkeypatch, dash):
+    donor_feed(monkeypatch, f"""<p>OXFORD DONOR CENTER<br>2627 West Oxford Loop, Suite C, Oxford, MS 38655</p>
+        <ul><li>Tuesday{dash}Friday, December 15–18: 9:00 AM–5:00 PM</li>
+        <li>Saturday, December 19: CLOSED</li></ul><p>Flowood, MS</p><ul><li>Tuesday, December 15: 7 AM</li></ul>""")
+    entry, = parser.parse_feed(parser.BLOOD_NEWS).entries
+    assert "Suite C" in entry.summary and "9:00 AM–5:00 PM" in entry.summary
+    assert "CLOSED" in entry.summary and "Flowood" not in entry.summary and "7 AM" not in entry.summary
+    assert parse_entry_date(entry).isoformat() == "2026-12-12T12:00:00+00:00"
+
+
+@pytest.mark.parametrize("body,errors", [
+    ("<p>Flowood Donor Center, Flowood, MS</p>", 0),
+    ("<p>Oxford Donor Center, Oxford, MS</p><ul><li>Unrecognized schedule</li></ul>", 1),
+    ("", 1),
+])
+def test_filtered_feed_is_distinct_from_failed_feed(monkeypatch, body, errors):
+    donor_feed(monkeypatch, body)
+    feed = FeedConfig(name="MBS", url=parser.BLOOD_NEWS)
+    assert process_feed(feed, Mock(), Mock(), Mock(), None, True, 48, Mock()) == (0, 0, errors)
+
+
+def author_feed(monkeypatch, *, author="University of Mississippi", path=SYNDICATOR,
+                author_url=UM_AUTHOR, published="2026-12-14T19:00:00+00:00", canonical=None, fresh=True):
+    url = path + "um-research/"
+    rss = f"""<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>
+        <item><title>UM research</title><link>{url}</link>
+        <dc:creator>{author}</dc:creator><pubDate>Mon, 14 Dec 2026 19:00:00 GMT</pubDate>
+        <description>Partial teaser</description></item></channel></rss>"""
+    page = BeautifulSoup(f"""<link rel="canonical" href="{canonical or url}">
+        <meta property="article:published_time" content="{published}">
+        <article><h1>UM research</h1><div class="byline"><a href="{author_url}">University of Mississippi</a></div>
+        <div class="entry-content"><p class="wp-block-paragraph">A <b>biology</b> lesson.</p>
+        <figure><img src="other.jpg"><figcaption>A caption.</figcaption></figure><aside>Read more</aside>
+        </div></article>""", "html.parser")
+    blocked = requests.HTTPError(response=Mock(status_code=403))
+    get_page = Mock(side_effect=[blocked, page])
+    monkeypatch.setattr(parser, "university_page", get_page)
+    monkeypatch.setattr(parser, "is_within_window", lambda stamp, hours: fresh)
+    monkeypatch.setattr(parser.requests, "get", Mock(return_value=Mock(status_code=200, content=rss.encode())))
+    return get_page
+
+
+def test_university_403_uses_verified_full_release(monkeypatch):
+    author_feed(monkeypatch)
+    entry, = parser.parse_feed(parser.UNIVERSITY_NEWS).entries
+    assert entry.summary == "A biology lesson."
+    assert entry.link == SYNDICATOR + "um-research/"
+    assert parse_entry_date(entry).isoformat() == "2026-12-14T19:00:00+00:00"
+
+
+@pytest.mark.parametrize("changes", [
+    {"author": "Staff"}, {"path": "https://example.org/"}, {"author_url": SYNDICATOR},
+    {"published": "2026-12-15T19:00:00+00:00"}, {"canonical": SYNDICATOR + "unrelated/"},
+])
+def test_university_backup_rejects_unverified_pages(monkeypatch, changes):
+    get_page = author_feed(monkeypatch, **changes)
+    assert parser.parse_feed(parser.UNIVERSITY_NEWS) is None
+    if "path" in changes or "author" in changes:
+        assert get_page.call_count == 1
+
+
+def test_old_university_releases_are_not_downloaded(monkeypatch):
+    get_page = author_feed(monkeypatch, fresh=False)
+    assert parser.parse_feed(parser.UNIVERSITY_NEWS).entries == []
+    assert get_page.call_count == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_source_change_does_not_republish_an_existing_release(tmp_path, reverse):
+    prior = parser.UNIVERSITY_NEWS + "2026/12/business-team-us-finish/index.html"
+    current = SYNDICATOR + "business-team-u-s-finish"
+    if reverse:
+        prior, current = current, prior
+    store = DedupeStore(tmp_path / "state.db")
+    store.mark_processed("abc", parser.UNIVERSITY_NEWS, "Business team", prior)
+    assert store.is_source_processed(current)
+    assert not store.is_source_processed(SYNDICATOR + "another-story")
+    wp = WordPressClient("https://example.com", "editor", "password")
+    wp.session = Mock()
+    wp.session.get.return_value.json.return_value = [{"content": {"rendered": f'<a href="{prior}">Source</a>'}}]
+    assert wp.check_duplicate_by_source_url(current)
+    assert wp.session.get.call_args.kwargs["params"]["search"] in prior
+    assert not wp.check_duplicate_by_source_url("https://example.com/business-team-us-finish")
 
 
 def test_newsroom_uses_live_feed_entry_point_and_only_release_text(monkeypatch):

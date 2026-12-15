@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from html import unescape
 from typing import Any, Optional
 import os
 
@@ -13,6 +14,8 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
+from rss_to_wp.feeds.filter import is_within_window, parse_entry_date
+from rss_to_wp.university import OFFICIAL_RELEASE, SYNDICATED_RELEASE, UM_AUTHOR, UM_BYLINE
 from rss_to_wp.utils import get_logger
 
 logger = get_logger("feeds.parser")
@@ -20,6 +23,11 @@ logger = get_logger("feeds.parser")
 UNIVERSITY_NEWS = "https://olemiss.edu/news/"
 BLOOD_NEWS = "https://msblood.com/feed/"
 PUBLIC_RECORDS = "https://raw.githubusercontent.com/wallyrebel/MississippiNewsGroup/main/data/public-records/oxford.xml"
+WEEKDAY = r"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
+HOURS_LINE = re.compile(
+    rf"^{WEEKDAY}(?:\s*(?:[-–—]|through|to)\s*{WEEKDAY})?\s*,\s*"
+    r"[A-Za-z.]+\s+\d{1,2}\b.*(?:\bclosed\b|\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?)", re.I
+)
 
 
 def oxford_blood_notices():
@@ -28,29 +36,41 @@ def oxford_blood_notices():
                                      "Accept-Encoding": "gzip, deflate"})
     response.raise_for_status()
     feed = feedparser.parse(response.content)
-    if response.status_code != 200 or not feed.version:
+    if response.status_code != 200 or not feed.version or feed.bozo or not feed.entries:
         raise ValueError("Mississippi Blood Services feed unavailable")
     entries = []
+    malformed = 0
     for entry in feed.entries:
         link = urlsplit(entry.get("link", ""))
-        body = BeautifulSoup((entry.get("content") or [{}])[0].get("value", ""), "html.parser")
+        content = (entry.get("content") or [{}])[0].get("value", "")
+        if not content:
+            raise ValueError("Missing Mississippi Blood Services notice text")
+        body = BeautifulSoup(content, "html.parser")
         for tag in body.select("figure,img,script,style"):
             tag.decompose()
-        center = next((p for p in body.select("p") if p.get_text(" ", strip=True).startswith("Oxford Donor Center ")
-                       and "Oxford, MS" in p.get_text(" ", strip=True)), None)
-        schedule = center.find_next_sibling() if center else None
-        if (link.scheme == "https" and link.netloc == "msblood.com" and entry.get("published")
-                and schedule and schedule.name in {"ul", "ol"}):
-            hours = [li.get_text(" ", strip=True) for li in schedule.find_all("li", recursive=False)]
-            if not hours or not all(re.match(r"(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),", h) for h in hours):
-                continue
-            context = [p.get_text(" ", strip=True) for p in body.select("p")
-                       if re.search(r"critically needed|must collect approximately", p.get_text(" ", strip=True), re.I)]
-            text = "\n".join([center.get_text(" ", strip=True), *hours, *context])
-            entries.append(feedparser.FeedParserDict(title="Oxford donor center schedule: " + entry.title, link=entry.link,
-                           id=entry.link, published=entry.published,
-                           published_parsed=entry.get("published_parsed"), summary=text))
-    return feedparser.FeedParserDict(bozo=False, entries=entries, feed={"title":"Mississippi Blood Services"})
+        center = next((p for p in body.select("p")
+                       if re.match(r"Oxford\s+Donor\s+Center\b", p.get_text(" ", strip=True), re.I)
+                       and re.search(r"Oxford,\s*MS\b", p.get_text(" ", strip=True), re.I)), None)
+        if not center:
+            continue
+        schedule = center.find_next_sibling()
+        if not schedule or schedule.name not in {"ul", "ol"}:
+            continue  # A drop-off address alone is not a donation schedule.
+        hours = [li.get_text(" ", strip=True) for li in schedule.find_all("li", recursive=False)]
+        if (link.scheme != "https" or link.netloc != "msblood.com" or not entry.get("published_parsed")
+                or not hours or not all(HOURS_LINE.match(h) for h in hours)):
+            malformed += 1
+            logger.warning("blood_schedule_unrecognized", url=entry.get("link"))
+            continue
+        context = [p.get_text(" ", strip=True) for p in body.select("p")
+                   if re.search(r"critically needed|must collect approximately", p.get_text(" ", strip=True), re.I)]
+        text = "\n".join([center.get_text(" ", strip=True), *hours, *context])
+        entries.append(feedparser.FeedParserDict(title="Oxford donor center schedule: " + entry.title, link=entry.link,
+                       id=entry.link, published=entry.published,
+                       published_parsed=entry.published_parsed, summary=text))
+    if malformed and not entries:
+        raise ValueError("No recognized Oxford donor schedule in the supplied lists")
+    return feedparser.FeedParserDict(bozo=False, filtered=True, entries=entries, feed={"title":"Mississippi Blood Services"})
 
 
 def university_page(url):
@@ -65,7 +85,7 @@ def university_page(url):
 def university_news():
     listing = university_page(UNIVERSITY_NEWS)
     urls = dict.fromkeys(urljoin(UNIVERSITY_NEWS, a["href"]) for a in listing.select("main a[href]"))
-    releases = [u for u in urls if re.fullmatch(r"https://olemiss\.edu/news/\d{4}/\d{2}/[a-z0-9-]+/index\.html", u)]
+    releases = [u for u in urls if OFFICIAL_RELEASE.fullmatch(u)]
     if not releases:
         raise ValueError("University newsroom listing has no release links")
     entries = []
@@ -94,11 +114,61 @@ def university_news():
         raise ValueError("No listed university release is available")
     return feedparser.FeedParserDict(bozo=False, entries=entries, feed={"title": "University of Mississippi News"})
 
-def parse_feed(url: str) -> Optional[dict[str, Any]]:
+
+def verified_release(item, stamp):
+    page = university_page(item.link)
+    canonical = page.select_one('link[rel="canonical"][href]')
+    published = page.select_one('meta[property="article:published_time"][content]')
+    author = page.select_one("article .byline a[href]")
+    title = page.select_one("h1")
+    paragraphs = [p.get_text().strip() for p in page.select("article .entry-content > p.wp-block-paragraph")]
+    if (not canonical or canonical["href"] != item.link or not published
+            or pendulum.parse(published["content"]) != stamp
+            or not author or author["href"] != UM_AUTHOR or author.get_text(strip=True) != UM_BYLINE
+            or not title or title.get_text().strip() != unescape(item.title)
+            or not any(paragraphs)):
+        raise ValueError("University release metadata or body could not be verified")
+    return feedparser.FeedParserDict(
+        title=title.get_text().strip(), link=item.link, published=item.published,
+        published_parsed=item.published_parsed, summary="\n\n".join(paragraphs))
+
+
+def syndicated_university_news(hours: int):
+    """Accept only complete, attributed UM releases, never the publisher's general news."""
+    response = requests.get(UM_AUTHOR + "feed/", timeout=(5, 15), allow_redirects=False,
+                            headers={"User-Agent": "OxfordMSNews/1.0 (+https://oxfordmsnews.com/)"})
+    response.raise_for_status()
+    feed = feedparser.parse(response.content)
+    if response.status_code != 200 or feed.bozo or not feed.version or not feed.entries:
+        raise ValueError("University author feed unavailable")
+    entries = []
+    failures = 0
+    for item in feed.entries[:10]:
+        url = item.get("link", "")
+        stamp = parse_entry_date(item)
+        if (not SYNDICATED_RELEASE.fullmatch(url) or item.get("author") != UM_BYLINE
+                or not item.get("published_parsed") or not stamp or not item.get("title")):
+            logger.warning("unverified_university_feed_item")
+            failures += 1
+            continue
+        if not is_within_window(stamp, hours):
+            continue
+        try:
+            entries.append(verified_release(item, stamp))
+        except (requests.RequestException, ValueError) as exc:
+            failures += 1
+            logger.warning("unverified_university_page", url=url, error=str(exc))
+    if failures and not entries:
+        raise ValueError("No verified university items in author feed")
+    return feedparser.FeedParserDict(bozo=False, filtered=True, entries=entries, feed={"title": UM_BYLINE})
+
+
+def parse_feed(url: str, hours: int = 48) -> Optional[dict[str, Any]]:
     """Parse an RSS/Atom feed from URL.
 
     Args:
         url: URL of the RSS feed.
+        hours: Avoid fetching stale articles from the backup author feed.
 
     Returns:
         Parsed feed dictionary or None if parsing failed.
@@ -107,7 +177,13 @@ def parse_feed(url: str) -> Optional[dict[str, Any]]:
 
     try:
         if url == UNIVERSITY_NEWS:
-            feed = university_news()
+            try:
+                feed = university_news()
+            except requests.HTTPError as exc:
+                if exc.response is None or exc.response.status_code != 403:
+                    raise
+                logger.warning("university_newsroom_unavailable", status=403, backup=UM_AUTHOR)
+                feed = syndicated_university_news(hours)
         elif url == BLOOD_NEWS:
             feed = oxford_blood_notices()
         elif url == PUBLIC_RECORDS and (revision := os.getenv("PUBLIC_RECORDS_COMMIT")):

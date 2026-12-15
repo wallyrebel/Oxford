@@ -99,6 +99,10 @@ def test_short_factual_notice_passes_all_three_stages():
     assert all("max_completion_tokens" in c.kwargs and "max_tokens" not in c.kwargs for c in calls)
     assert "temperature" not in calls[1].kwargs
     assert SOURCE in calls[2].kwargs["messages"][1]["content"]
+    for call in calls:
+        request = json.loads(call.kwargs["messages"][1]["content"])
+        assert request["checked_at_oxford"]
+        assert "checked_at_utc" not in request and "rss_timestamp_not_event_date" not in request
     assert calls[2].kwargs["response_format"]["json_schema"]["strict"] is True
 
 
@@ -238,7 +242,7 @@ def test_duplicates_do_not_starve_unseen_articles_or_dry_run_consume_them(tmp_pa
     # The newest five are duplicates; old code sliced them before deduplication.
     for e in entries[-5:]:
         store.mark_processed(generate_entry_key(e, feed.url), feed.url, e["title"], e["link"])
-    monkeypatch.setattr("rss_to_wp.cli.parse_feed", lambda _: SimpleNamespace(entries=entries))
+    monkeypatch.setattr("rss_to_wp.cli.parse_feed", lambda _, hours: SimpleNamespace(entries=entries))
     publish = Mock(return_value={"id": 0, "link": "dry-run://not-published"})
     monkeypatch.setattr("rss_to_wp.cli.process_entry", publish)
     monkeypatch.setattr("rss_to_wp.cli.time.sleep", lambda _: None)
