@@ -88,6 +88,8 @@ def author_feed(monkeypatch, *, author="University of Mississippi", path=SYNDICA
         <meta property="article:published_time" content="{published}">
         <article><h1>UM research</h1><div class="byline"><a href="{author_url}">University of Mississippi</a></div>
         <div class="entry-content"><p class="wp-block-paragraph">A <b>biology</b> lesson.</p>
+        <ul class="wp-block-list"><li>First instructor</li><li>Second instructor</li></ul>
+        <nav><ul class="wp-block-list"><li>Other articles</li></ul></nav>
         <figure><img src="other.jpg"><figcaption>A caption.</figcaption></figure><aside>Read more</aside>
         </div></article>""", "html.parser")
     blocked = requests.HTTPError(response=Mock(status_code=403))
@@ -101,7 +103,7 @@ def author_feed(monkeypatch, *, author="University of Mississippi", path=SYNDICA
 def test_university_403_uses_verified_full_release(monkeypatch):
     author_feed(monkeypatch)
     entry, = parser.parse_feed(parser.UNIVERSITY_NEWS).entries
-    assert entry.summary == "A biology lesson."
+    assert entry.summary == "A biology lesson.\n\nFirst instructor\n\nSecond instructor"
     assert entry.link == SYNDICATOR + "um-research/"
     assert parse_entry_date(entry).isoformat() == "2026-12-14T19:00:00+00:00"
 
