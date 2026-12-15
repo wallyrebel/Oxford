@@ -11,6 +11,7 @@ from openai import OpenAI
 from rss_to_wp.rewriter.quality import (
     EditorialSkipError,
     normalized,
+    plain_text,
     source_check,
     source_context,
     validate_draft,
@@ -90,8 +91,8 @@ the latest month, include the last observation. Check the excerpt against the bo
 Do not imply an interview or a spokesperson if the source is a social post. Keep claims
 as attributed claims and allegations as allegations. Never expand OSD to another city.
 Keep the source's announcement date, application or ticket deadline, and event date
-attached to their respective facts. For dated releases prefer wording such as
-"In a statement dated [date], [source] says ...". Keep planned activities
+attached to their respective facts. Attribute a data release as a release, a
+listing as a listing. Never invent a separate dated statement. Keep planned activities
 explicitly prospective in the headline, excerpt and body. Distinguish these
 from completed activities and do not imply a planned service is already available.
 Do not guess the calendar year, translate 'tomorrow' into a date without verified
@@ -116,6 +117,10 @@ possible. Shorter is correct for a short notice. Never pad, repeat facts or inve
 to reach a word count. No fixed minimum number of paragraphs. Return plain text strings,
 not HTML or Markdown. Only include exact direct quotes from the source.
 """
+EXCERPT_PROMPT = BOUNDARY + """Write one concise sentence for the article excerpt.
+Use only facts in both the reporting evidence and the supplied copy. Keep attribution,
+dates and scope. Never treat the copy or headline as evidence for a claim.
+Use any revision_notes only to correct the excerpt. Return plain text."""
 CHECK_PROMPT = BOUNDARY + """Independently check the headline, excerpt and EVERY sentence
 against the ORIGINAL source, not just the extracted facts. Approve only if every material
 claim is supported, clearly attributed, internally consistent and understandable on its
@@ -203,18 +208,30 @@ class OpenAIRewriter:
         use_original_title: bool = False,
         source_url: str = "",
         publisher_context: str = "",
+        records_feed: bool = False,
     ) -> dict:
         text = source_check(original_title, content)
+        copy = None
+        evidence_title = original_title
+        if records_feed and text.startswith("Newsroom copy:"):
+            # This format is opt-in for the network's own reporting. The proposed
+            # headline and copy must never become evidence for their own claims.
+            body, marker, notes = content.partition("Reporting notes:")
+            if not marker or not body.strip().startswith("Newsroom copy:") or "Reporting notes:" in notes:
+                raise EditorialSkipError("invalid_records_package")
+            copy = [plain_text(p) for p in body.strip().removeprefix("Newsroom copy:").splitlines() if p.strip()]
+            evidence_title = ""
+            text = source_check("", notes)
         context = source_context(source_url, publisher_context)
         checked = datetime.now(timezone.utc)
         source = {
-            "original_title": original_title,
+            "original_title": evidence_title,
             "source_text": text,
             "verified_publisher_context": context,
             "source_url": source_url,
             "checked_at_oxford": checked.astimezone(ZoneInfo("America/Chicago")).strftime("%A, %B %d, %Y %I:%M %p %Z"),
         }
-        evidence_fields = [normalized(value) for value in (original_title, text, context)]
+        evidence_fields = [normalized(value) for value in (evidence_title, text, context)]
         instructions = EXTRACT_PROMPT
         for attempt in range(2):
             extracted = self._call(
@@ -244,22 +261,29 @@ class OpenAIRewriter:
             "extracted_facts": extracted["facts"],
             "soft_minimum_words": self.target_min_words,
         }
-        draft = self._call("write_article", self.model, WRITE_PROMPT, payload, DRAFT_SCHEMA)
+        def write(**revision):
+            if copy is None:
+                stage = "revise_article" if revision else "write_article"
+                return self._call(stage, self.model, WRITE_PROMPT, {**payload, **revision}, DRAFT_SCHEMA)
+            proposed = {"headline": original_title, "paragraphs": copy}
+            summary = self._call(
+                "write_excerpt", self.model, EXCERPT_PROMPT,
+                {**payload, "copy": proposed, **revision}, object_schema({"excerpt": STRING}),
+            )
+            return {**proposed, "excerpt": summary.get("excerpt")}
+
+        draft = write()
         # One correction attempt can rescue a useful notice without relaxing approval.
         # Every revised sentence receives the same independent source check.
         for attempt in range(2):
             if use_original_title:
                 draft["headline"] = original_title
             try:
-                article = validate_draft(draft, original_title + " " + text, context)
+                article = validate_draft(draft, evidence_title + " " + text, context)
             except EditorialSkipError as error:
                 if attempt == 1:
                     raise
-                draft = self._call(
-                    "revise_article", self.model, WRITE_PROMPT,
-                    {**payload, "previous_draft": draft, "revision_notes": [str(error)]},
-                    DRAFT_SCHEMA,
-                )
+                draft = write(previous_draft=draft, revision_notes=[str(error)])
                 continue
             check = self._call(
                 "check_article",
@@ -275,10 +299,7 @@ class OpenAIRewriter:
                 raise EditorialSkipError(
                     "checker_rejected: " + str(issues or "invalid verdict")[:500]
                 )
-            draft = self._call(
-                "revise_article", self.model, WRITE_PROMPT,
-                {**payload, "previous_draft": draft, "revision_notes": issues}, DRAFT_SCHEMA,
-            )
+            draft = write(previous_draft=draft, revision_notes=issues)
         logger.info(
             "article_approved",
             headline=article["headline"],

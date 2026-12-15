@@ -24,6 +24,7 @@ from rss_to_wp.feeds import (
     parse_feed,
     pick_entries,
 )
+from rss_to_wp.feeds.parser import PUBLIC_RECORDS
 from rss_to_wp.images import download_image, find_fallback_image, find_rss_image
 from rss_to_wp.rewriter import OpenAIRewriter
 from rss_to_wp.rewriter.quality import (
@@ -410,6 +411,7 @@ def process_entry(
         use_original_title=feed_config.use_original_title,
         source_url=link,
         publisher_context=feed_config.publisher_context,
+        records_feed=feed_config.url == PUBLIC_RECORDS,
     )
 
     if not rewritten:

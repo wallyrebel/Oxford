@@ -79,6 +79,53 @@ def test_unavailable_sources_cost_nothing(text):
     obj.client.chat.completions.create.assert_not_called()
 
 
+def package():
+    return ("Newsroom copy:\n" + DRAFT["paragraphs"][0] +
+            "\nThe closing covers offices too.\nReporting notes: " + SOURCE)
+
+
+def test_records_copy_is_checked_against_separate_evidence():
+    obj = rewriter([facts(), {"excerpt": DRAFT["excerpt"]}, {"approved": True, "issues": []}])
+    article = obj.rewrite(package(), DRAFT["headline"], records_feed=True, source_url=LINK)
+    assert article["headline"] == DRAFT["headline"]
+    assert article["body"] == f"<p>{DRAFT['paragraphs'][0]}</p>\n<p>The closing covers offices too.</p>"
+    calls = obj.client.chat.completions.create.call_args_list
+    assert [c.kwargs["response_format"]["json_schema"]["name"] for c in calls] == [
+        "extract_facts", "write_excerpt", "check_article",
+    ]
+    inputs = [json.loads(c.kwargs["messages"][1]["content"]) for c in calls]
+    assert all(i["source_text"] == SOURCE and not i["original_title"] for i in inputs)
+    assert DRAFT["headline"] not in str(inputs[0])
+    assert inputs[-1]["draft"]["paragraphs"][-1] == "The closing covers offices too."
+
+
+def test_checker_can_still_hold_newsroom_copy():
+    reject = {"approved": False, "issues": ["Conflicting information"]}
+    summary = {"excerpt": DRAFT["excerpt"]}
+    obj = rewriter([facts(), summary, reject, summary, reject])
+    with pytest.raises(EditorialSkipError, match="checker_rejected"):
+        obj.rewrite(package(), TITLE, records_feed=True)
+
+
+def test_unverified_number_in_newsroom_title_cannot_validate_itself():
+    summary = {"excerpt": DRAFT["excerpt"]}
+    obj = rewriter([facts(), summary, summary])
+    with pytest.raises(EditorialSkipError, match="unsupported_numeric_detail"):
+        obj.rewrite(package(), "32 schools to close", records_feed=True)
+
+
+def test_missing_reporting_notes_fail_closed():
+    with pytest.raises(EditorialSkipError, match="invalid_records_package"):
+        rewriter([]).rewrite("Newsroom copy: " + SOURCE, TITLE, records_feed=True)
+
+
+def test_other_feeds_cannot_switch_to_copy_mode():
+    obj = rewriter([facts(), DRAFT, {"approved": True, "issues": []}])
+    obj.rewrite(package(), TITLE, source_url=LINK)
+    calls = obj.client.chat.completions.create.call_args_list
+    assert calls[1].kwargs["response_format"]["json_schema"]["name"] == "write_article"
+
+
 def test_real_phone_outage_is_not_a_placeholder():
     assert source_check(
         "Phone line temporarily unavailable",

@@ -5,6 +5,20 @@ the default **200-word minimum is a soft writing target**, never a publication q
 Use all relevant source details to make longer articles when possible. Do not pad or
 invent background, quotes, future updates, dates, district names or reopening days.
 
+### Oxford records desk
+
+For original reporting on the network's Oxford public records feed only, the
+RSS description can contain `Newsroom copy:` followed by one plain-text paragraph
+per line and then `Reporting notes:` followed by separately verified evidence
+and source links. Use the RSS title for the proposed headline. Keep the original
+GUID, permalink and publication time on corrections.
+
+The extractor sees only the notes, publisher context and source URL. The writer
+prepares an excerpt. The same date, number, quotation and independent factual
+checks apply to the complete proposed article against the notes. A disputed
+headline or body needs an editor to correct the underlying record. No model can
+silently replace it. Older records and other feeds use the usual rewrite path.
+
 | Stage | Default model | Input / output price per million tokens |
 |---|---|---|
 | Extract facts and verbatim supporting evidence | `gpt-6-luna` | $0.10 / $0.50 |
