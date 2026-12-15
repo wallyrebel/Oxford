@@ -12,6 +12,29 @@ from rss_to_wp.university import SYNDICATOR, UM_AUTHOR
 from rss_to_wp.wordpress.client import WordPressClient
 
 
+def test_university_read_recovers_from_timeout(monkeypatch):
+    response = Mock(status_code=200)
+    fetch = Mock(side_effect=[requests.ReadTimeout(), response])
+    monkeypatch.setattr(parser.requests, "get", fetch)
+    monkeypatch.setattr(parser.time, "sleep", Mock())
+    url = UM_AUTHOR + "feed/"
+    assert parser.university_response(url) is response
+    assert fetch.call_count == 2
+    assert all(c.args == (url,) and not c.kwargs["allow_redirects"] for c in fetch.call_args_list)
+
+
+@pytest.mark.parametrize("status, attempts", [(403, 1), (404, 1), (429, 1), (502, 2), (503, 2), (504, 2)])
+def test_university_read_surfaces_persistent_error(monkeypatch, status, attempts):
+    response = Mock(status_code=status)
+    response.raise_for_status.side_effect = requests.HTTPError(response=response)
+    fetch = Mock(return_value=response)
+    monkeypatch.setattr(parser.requests, "get", fetch)
+    monkeypatch.setattr(parser.time, "sleep", Mock())
+    with pytest.raises(requests.HTTPError):
+        parser.university_response(parser.UNIVERSITY_NEWS)
+    assert fetch.call_count == attempts
+
+
 def test_manual_public_records_revision_only_changes_that_feed_fetch(monkeypatch):
     revision = "a" * 40
     fetch = Mock(return_value=parser.feedparser.FeedParserDict(bozo=False, entries=[]))

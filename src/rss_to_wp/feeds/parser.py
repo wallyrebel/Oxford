@@ -5,6 +5,7 @@ from __future__ import annotations
 from html import unescape
 from typing import Any, Optional
 import os
+import time
 
 import feedparser
 import pendulum
@@ -73,10 +74,26 @@ def oxford_blood_notices():
     return feedparser.FeedParserDict(bozo=False, filtered=True, entries=entries, feed={"title":"Mississippi Blood Services"})
 
 
+def university_response(url):
+    """Retry a stalled newsroom or syndication read once, never an editorial failure."""
+    for attempt in range(2):
+        try:
+            response = requests.get(url, timeout=(5, 15), allow_redirects=False,
+                                    headers={"User-Agent": "OxfordMSNews/1.0 (+https://oxfordmsnews.com/)"})
+            response.raise_for_status()
+            return response
+        except requests.Timeout:
+            if attempt:
+                raise
+        except requests.HTTPError as exc:
+            if attempt or exc.response is None or exc.response.status_code not in (502, 503, 504):
+                raise
+        logger.warning("university_read_retry", url=url)
+        time.sleep(1)
+
+
 def university_page(url):
-    response = requests.get(url, timeout=(5, 15), allow_redirects=False,
-                            headers={"User-Agent": "OxfordMSNews/1.0 (+https://oxfordmsnews.com/)"})
-    response.raise_for_status()
+    response = university_response(url)
     if response.status_code != 200:
         raise ValueError("University newsroom did not return the requested page")
     return BeautifulSoup(response.content, "html.parser")
@@ -147,9 +164,7 @@ def verified_release(item, stamp):
 
 def syndicated_university_news(hours: int):
     """Accept only complete, attributed UM releases, never the publisher's general news."""
-    response = requests.get(UM_AUTHOR + "feed/", timeout=(5, 15), allow_redirects=False,
-                            headers={"User-Agent": "OxfordMSNews/1.0 (+https://oxfordmsnews.com/)"})
-    response.raise_for_status()
+    response = university_response(UM_AUTHOR + "feed/")
     feed = feedparser.parse(response.content)
     if response.status_code != 200 or feed.bozo or not feed.version or not feed.entries:
         raise ValueError("University author feed unavailable")

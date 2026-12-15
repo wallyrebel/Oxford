@@ -5,7 +5,12 @@ feeds:
   default_category: Oxford News
   default_tags: [Oxford, Lafayette County]
   max_per_run: 3
-  publisher_context: Attribute each record to the original authority named in the item and use the dates and source links provided.
+  use_original_title: true
+  publisher_context: >-
+    The records desk combines original sources. Attribute each finding or event
+    to its named authority. Preserve the dates, scope, locations, comparisons
+    and population definitions in the record. Use the full names of districts
+    and distinguish district estimates from county totals.
 - name: Mississippi Blood Services Oxford notices
   url: https://msblood.com/feed/
   default_category: Oxford News
