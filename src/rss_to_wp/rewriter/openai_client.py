@@ -212,6 +212,7 @@ class OpenAIRewriter:
     ) -> dict:
         text = source_check(original_title, content)
         copy = None
+        supplied_excerpt = None
         evidence_title = original_title
         if records_feed and text.startswith("Newsroom copy:"):
             # This format is opt-in for the network's own reporting. The proposed
@@ -219,7 +220,18 @@ class OpenAIRewriter:
             body, marker, notes = content.partition("Reporting notes:")
             if not marker or not body.strip().startswith("Newsroom copy:") or "Reporting notes:" in notes:
                 raise EditorialSkipError("invalid_records_package")
+            # Optional editor-written summary. It belongs to the proposed draft
+            # only, so it cannot supply evidence for itself or for the headline.
+            body, label, summary_text = body.partition("Newsroom excerpt:")
+            if "Newsroom excerpt:" in notes or "Newsroom excerpt:" in summary_text:
+                raise EditorialSkipError("invalid_records_package")
+            if label:
+                supplied_excerpt = plain_text(summary_text)
+                if not supplied_excerpt or len(summary_text.strip().splitlines()) != 1:
+                    raise EditorialSkipError("invalid_records_package")
             copy = [plain_text(p) for p in body.strip().removeprefix("Newsroom copy:").splitlines() if p.strip()]
+            if not copy:
+                raise EditorialSkipError("invalid_records_package")
             evidence_title = ""
             text = source_check("", notes)
         context = source_context(source_url, publisher_context)
@@ -266,6 +278,8 @@ class OpenAIRewriter:
                 stage = "revise_article" if revision else "write_article"
                 return self._call(stage, self.model, WRITE_PROMPT, {**payload, **revision}, DRAFT_SCHEMA)
             proposed = {"headline": original_title, "paragraphs": copy}
+            if supplied_excerpt is not None:
+                return {**proposed, "excerpt": supplied_excerpt}
             summary = self._call(
                 "write_excerpt", self.model, EXCERPT_PROMPT,
                 {**payload, "copy": proposed, **revision}, object_schema({"excerpt": STRING}),
@@ -281,7 +295,7 @@ class OpenAIRewriter:
             try:
                 article = validate_draft(draft, evidence_title + " " + text, context)
             except EditorialSkipError as error:
-                if attempt == 1:
+                if attempt == 1 or supplied_excerpt is not None:
                     raise
                 draft = write(previous_draft=draft, revision_notes=[str(error)])
                 continue
@@ -295,7 +309,9 @@ class OpenAIRewriter:
             if check.get("approved") is True and check.get("issues") == []:
                 break
             issues = check.get("issues")
-            if attempt == 1 or not isinstance(issues, list) or not issues:
+            # An immutable editorial package cannot be revised by the excerpt
+            # writer. Hold it for the desk on the first failed check.
+            if supplied_excerpt is not None or attempt == 1 or not isinstance(issues, list) or not issues:
                 raise EditorialSkipError(
                     "checker_rejected: " + str(issues or "invalid verdict")[:500]
                 )

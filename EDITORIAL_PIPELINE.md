@@ -13,8 +13,14 @@ per line and then `Reporting notes:` followed by separately verified evidence
 and source links. Use the RSS title for the proposed headline. Keep the original
 GUID, permalink and publication time on corrections.
 
-The extractor sees only the notes, publisher context and source URL. The writer
-prepares an excerpt. The same date, number, quotation and independent factual
+An editor may add a single line beginning with `Newsroom excerpt:` after the
+last paragraph and before `Reporting notes:`. Use one clear sentence specific
+to the lead story. If the line is absent, the writer prepares the excerpt.
+If a supplied excerpt fails review, the desk must correct the package before
+it can run again. The publisher keeps the excerpt separate from the article body.
+
+The extractor sees only the notes, publisher context and source URL.
+The same date, number, quotation and independent factual
 checks apply to the complete proposed article against the notes. A disputed
 headline or body needs an editor to correct the underlying record. No model can
 silently replace it. Older records and other feeds use the usual rewrite path.

@@ -99,6 +99,46 @@ def test_records_copy_is_checked_against_separate_evidence():
     assert inputs[-1]["draft"]["paragraphs"][-1] == "The closing covers offices too."
 
 
+def with_excerpt(value):
+    return package().replace("Reporting notes:", f"Newsroom excerpt: {value}\nReporting notes:")
+
+
+def test_editor_excerpt_is_checked_without_becoming_evidence_or_body_copy():
+    excerpt = DRAFT["excerpt"]
+    obj = rewriter([facts(), {"approved": True, "issues": []}])
+    result = obj.rewrite(with_excerpt(excerpt), DRAFT["headline"], records_feed=True)
+    assert result["excerpt"] == excerpt
+    assert excerpt not in result["body"] and "Newsroom excerpt:" not in result["body"]
+    calls = obj.client.chat.completions.create.call_args_list
+    assert [c.kwargs["response_format"]["json_schema"]["name"] for c in calls] == [
+        "extract_facts", "check_article",
+    ]
+    inputs = [json.loads(c.kwargs["messages"][1]["content"]) for c in calls]
+    assert all(i["source_text"] == SOURCE and not i["original_title"] for i in inputs)
+    assert excerpt not in str(inputs[0])
+    assert inputs[-1]["draft"]["excerpt"] == excerpt
+
+
+def test_editor_excerpt_cannot_supply_numbers_or_override_checker():
+    with pytest.raises(EditorialSkipError, match="unsupported_numeric_detail"):
+        rewriter([facts()]).rewrite(with_excerpt("32 schools will close."), TITLE, records_feed=True)
+    obj = rewriter([facts(), {"approved": False, "issues": ["Different schools"]}])
+    with pytest.raises(EditorialSkipError, match="checker_rejected"):
+        obj.rewrite(with_excerpt(DRAFT["excerpt"]), TITLE, records_feed=True)
+    assert obj.client.chat.completions.create.call_count == 2
+
+
+@pytest.mark.parametrize("value", ["", "First\nSecond", "First Newsroom excerpt: Second"])
+def test_ambiguous_editor_excerpt_fails_before_model_calls(value):
+    with pytest.raises(EditorialSkipError, match="invalid_records_package"):
+        rewriter([]).rewrite(with_excerpt(value), TITLE, records_feed=True)
+
+
+def test_editor_excerpt_marker_in_evidence_is_rejected():
+    with pytest.raises(EditorialSkipError, match="invalid_records_package"):
+        rewriter([]).rewrite(package() + "\nNewsroom excerpt: Unsupported", TITLE, records_feed=True)
+
+
 def test_checker_can_still_hold_newsroom_copy():
     reject = {"approved": False, "issues": ["Conflicting information"]}
     summary = {"excerpt": DRAFT["excerpt"]}
@@ -119,9 +159,10 @@ def test_missing_reporting_notes_fail_closed():
         rewriter([]).rewrite("Newsroom copy: " + SOURCE, TITLE, records_feed=True)
 
 
-def test_other_feeds_cannot_switch_to_copy_mode():
+@pytest.mark.parametrize("content", [package(), with_excerpt("Unverified summary.")])
+def test_other_feeds_cannot_switch_to_copy_mode(content):
     obj = rewriter([facts(), DRAFT, {"approved": True, "issues": []}])
-    obj.rewrite(package(), TITLE, source_url=LINK)
+    obj.rewrite(content, TITLE, source_url=LINK)
     calls = obj.client.chat.completions.create.call_args_list
     assert calls[1].kwargs["response_format"]["json_schema"]["name"] == "write_article"
 
