@@ -1,0 +1,74 @@
+"""Narrow checks for updates that arrive under different source URLs."""
+
+import re
+from datetime import timedelta
+
+from rss_to_wp.feeds.filter import parse_entry_date
+from rss_to_wp.feeds.parser import get_entry_content, get_entry_link
+from rss_to_wp.rewriter.quality import normalized, plain_text
+
+SHERIFF = re.compile(r"https://(?:www\.)?facebook\.com/426605489668757/posts/\d+/?(?:\?.*)?$")
+BOOSTERS = re.compile(r"https://(?:www\.)?facebook\.com/1466705215464710/posts/\d+/?(?:\?.*)?$")
+HIGHWAY = re.compile(r"\b(?:hwy|highway)\.?\s*(\d+[a-z]?)\s+(north|south|east|west)\b")
+
+
+def outdated_closures(entries: list[dict]) -> set[str]:
+    """Hold an earlier shutdown when the sheriff has already cleared that road.
+
+    Inspect the full window, including already processed reopening announcements.
+    Do not infer that a partial reopening or a different stretch is all clear.
+    """
+    openings = {}
+    closures = []
+    for entry in entries:
+        link = get_entry_link(entry) or ""
+        if not SHERIFF.fullmatch(link):
+            continue
+        when = parse_entry_date(entry)
+        if not when or not when.tzinfo:
+            continue
+        text = normalized(plain_text(get_entry_content(entry)))
+        routes = set(HIGHWAY.findall(text))
+        if len(routes) != 1:
+            continue
+        route = routes.pop()
+        if ("roadway open" in text and re.search(r"\bhas (?:been )?cleared\b", text)
+                and re.search(r"\blanes are (?:back )?open\b", text)
+                and not re.search(r"\b(?:one lane|partial\w*|remain\w*|closed|blocked)\b", text)):
+            openings.setdefault(route, []).append(when)
+        elif "roadway shutdown" in text and "lanes are blocked" in text:
+            closures.append((route, when, link))
+    return {
+        link for route, when, link in closures
+        if any(timedelta(0) < opened - when <= timedelta(hours=6)
+               for opened in openings.get(route, []))
+    }
+
+
+def words(text: str) -> str:
+    return " ".join(re.findall(r"\w+", normalized(text).replace("&", " and ")))
+
+
+def booster_result(link: str, content: str) -> tuple[str, str] | None:
+    """Extract the winner and donor only from the club's daily raffle template."""
+    if not BOOSTERS.fullmatch(link):
+        return None
+    match = re.search(
+        r"\bday \d{1,2} winner of the 30 days of christmas raffle is "
+        r"(.{3,100}?) thank you to (.{3,100}?) for your gift donation\b",
+        words(plain_text(content)),
+    )
+    if match and all(len(v.split()) >= 2 for v in match.groups()):
+        return match[1], match[2]
+    return None
+
+
+def same_drawing(result: tuple[str, str], html: str) -> bool:
+    """Require the same club, winner and donor, not just a shared raffle title."""
+    text = " " + words(plain_text(html)) + " "
+    return (
+        "facebook.com/1466705215464710/posts/" in html
+        and " oxford charger booster club " in text
+        and bool(re.search(r"\b(?:drawing|raffle)\b", text))
+        and all(f" {name} " in text for name in result)
+    )

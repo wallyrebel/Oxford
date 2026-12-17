@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from html import escape, unescape
 from typing import Optional
 
 import requests
+
+from rss_to_wp.feeds.updates import same_drawing
 
 from rss_to_wp.rewriter.quality import canonical_source
 from rss_to_wp.university import SYNDICATED_RELEASE, release_slug, same_release
@@ -101,6 +104,19 @@ class WordPressClient:
         except Exception as e:
             logger.warning("duplicate_check_error", slug=slug, error=str(e))
             raise RuntimeError("Duplicate check failed; publishing deferred") from e
+
+    def has_recent_drawing(self, result: tuple[str, str]) -> bool:
+        """Check recent all-status coverage before buying a second rewrite."""
+        self._rate_limit()
+        since = datetime.now(timezone.utc) - timedelta(hours=72)
+        response = self.session.get(
+            self._api_url("posts"),
+            params={"status": "any", "after": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "search": result[0].split()[-1], "_fields": "content", "per_page": 50},
+            timeout=(10, 30),
+        )
+        response.raise_for_status()
+        return any(same_drawing(result, p["content"]["rendered"]) for p in response.json())
 
     def check_duplicate_by_source_url(self, source_url: str) -> bool:
         """Check if a post containing this source URL already exists.

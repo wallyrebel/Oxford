@@ -25,6 +25,7 @@ from rss_to_wp.feeds import (
     pick_entries,
 )
 from rss_to_wp.feeds.parser import PUBLIC_RECORDS
+from rss_to_wp.feeds.updates import booster_result, outdated_closures
 from rss_to_wp.images import download_image, find_fallback_image, find_rss_image
 from rss_to_wp.rewriter import OpenAIRewriter
 from rss_to_wp.rewriter.quality import (
@@ -276,6 +277,7 @@ def process_feed(
         return (0, 0, 0)
 
     logger.info("entries_to_process", name=feed_config.name, count=len(entries))
+    outdated = outdated_closures(entries)
 
     for entry in entries:
         if processed >= feed_config.max_per_run:
@@ -303,6 +305,9 @@ def process_feed(
                 skipped += 1
                 continue
 
+            if get_entry_link(entry) in outdated:
+                raise EditorialSkipError("shutdown_superseded_by_sheriff_reopening")
+
             # Check WordPress before buying model calls or uploading media.
             if wp_client and wp_client.check_duplicate_by_source_url(source_link):
                 if not dry_run:
@@ -311,6 +316,10 @@ def process_feed(
                     )
                 skipped += 1
                 continue
+
+            drawing = booster_result(source_link, get_entry_content(entry))
+            if drawing and wp_client and wp_client.has_recent_drawing(drawing):
+                raise EditorialSkipError("booster_drawing_already_covered")
 
             # Process entry
             result = process_entry(
