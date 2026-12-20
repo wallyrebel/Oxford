@@ -9,7 +9,7 @@ import pytest
 from rss_to_wp.cli import process_entry, process_feed
 from rss_to_wp.config import AppSettings, FeedConfig, load_feeds_config
 from rss_to_wp.feeds.filter import generate_entry_key, is_within_window, parse_entry_date
-from rss_to_wp.rewriter.openai_client import OpenAIRewriter
+from rss_to_wp.rewriter.openai_client import CHECK_PROMPT, SCORE_CHECK, OpenAIRewriter
 from rss_to_wp.rewriter.quality import (
     EditorialSkipError,
     canonical_source,
@@ -97,6 +97,31 @@ def test_records_copy_is_checked_against_separate_evidence():
     assert all(i["source_text"] == SOURCE and not i["original_title"] for i in inputs)
     assert DRAFT["headline"] not in str(inputs[0])
     assert inputs[-1]["draft"]["paragraphs"][-1] == "The closing covers offices too."
+    assert calls[-1].kwargs["messages"][0]["content"] == CHECK_PROMPT
+
+
+@pytest.mark.parametrize("points,approved", [(16, True), (14, False)])
+def test_score_review_keeps_team_identity_and_requires_approval(points, approved):
+    notes = "MaxPreps basketball. Oxford first, Drew second. Fourth quarter 14–16."
+    copy = f"Drew scored {points} points in the fourth quarter, according to MaxPreps."
+    package_text = f"Newsroom copy:\n{copy}\nNewsroom excerpt: {copy}\nReporting notes: {notes}"
+    extracted = {"usable": True, "reason": "Game sheet",
+                 "facts": [{"fact": "Fourth-quarter scoring", "evidence": "Fourth quarter 14–16"}]}
+    decision = {"approved": approved, "issues": [] if approved else ["Drew scored 16, not 14"]}
+    obj = rewriter([extracted, decision])
+    args = (package_text, "Oxford and Drew fourth-quarter scoring")
+    if approved:
+        assert obj.rewrite(*args, records_feed=True, source_url=LINK)["body"] == f"<p>{copy}</p>"
+    else:
+        with pytest.raises(EditorialSkipError, match="checker_rejected"):
+            obj.rewrite(*args, records_feed=True, source_url=LINK)
+    extract, check = obj.client.chat.completions.create.call_args_list
+    assert SCORE_CHECK not in extract.kwargs["messages"][0]["content"]
+    assert check.kwargs["messages"][0]["content"] == CHECK_PROMPT + SCORE_CHECK
+    assert check.kwargs["model"] == obj.check_model
+    payload = json.loads(check.kwargs["messages"][1]["content"])
+    assert payload["source_text"] == notes
+    assert payload["draft"]["paragraphs"] == [copy]
 
 
 def with_excerpt(value):

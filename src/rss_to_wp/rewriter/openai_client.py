@@ -1,6 +1,7 @@
 """Extract -> write -> independently check against the original source."""
 
 import json
+import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -143,6 +144,23 @@ reject a draft that invents a year or presents unverified relative timing as cur
 Reject an event/closure draft that omits a supplied calendar date or presents an
 elapsed closure window as upcoming. Preserve the source date without inventing a year.
 """
+
+SCORE_CHECK = """
+For game scores, compare points by team and period. First map the original score
+to the named teams using the source's team order. Separately map the sentence to
+the named teams using its own wording. A change in the order of mention is fine
+only if both teams keep their correct scores. Distinguish points in one period
+from the running score, the end of regulation and the final including overtime.
+Check additions against the original figures. Reject any conflict or unclear
+assignment. For a discrepancy, identify the period and each team's points in
+the source and in the draft so an editor can locate the error.
+"""
+
+
+def checker_prompt(source_text: str) -> str:
+    if re.search(r"\b(?:basketball|overtime|halftime|quarter scores?)\b", source_text, re.I):
+        return CHECK_PROMPT + SCORE_CHECK
+    return CHECK_PROMPT
 
 
 class OpenAIRewriter:
@@ -302,7 +320,7 @@ class OpenAIRewriter:
             check = self._call(
                 "check_article",
                 self.check_model,
-                CHECK_PROMPT,
+                checker_prompt(text),
                 {**source, "draft": draft},
                 CHECK_SCHEMA,
             )
