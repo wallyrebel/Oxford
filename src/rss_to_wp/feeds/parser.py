@@ -10,6 +10,7 @@ import time
 import feedparser
 import pendulum
 import re
+from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
 
 import requests
@@ -190,6 +191,21 @@ def syndicated_university_news(hours: int):
     return feedparser.FeedParserDict(bozo=False, filtered=True, entries=entries, feed={"title": UM_BYLINE})
 
 
+def read_local_feed(url: str):
+    """Retry one failed FetchRSS read before any entries enter the publisher."""
+    feed = feedparser.parse(url)
+    # feedparser wraps failed connections in bozo_exception. An empty feed
+    # or a recoverable XML warning alone does not justify a second request.
+    error = feed.get("bozo_exception")
+    reason = error.reason if isinstance(error, URLError) else error
+    if (not feed.entries and not feed.get("status")
+            and isinstance(reason, (ConnectionRefusedError, ConnectionResetError, TimeoutError))):
+        logger.warning("local_feed_read_retry", error_type=type(reason).__name__)
+        time.sleep(2)
+        return feedparser.parse(url)
+    return feed
+
+
 def parse_feed(url: str, hours: int = 48) -> Optional[dict[str, Any]]:
     """Parse an RSS/Atom feed from URL.
 
@@ -218,6 +234,8 @@ def parse_feed(url: str, hours: int = 48) -> Optional[dict[str, Any]]:
                 raise ValueError("Expected a full MississippiNewsGroup commit SHA")
             logger.info("reading_verified_public_records_revision", revision=revision)
             feed = feedparser.parse(PUBLIC_RECORDS.replace("/main/", f"/{revision}/"))
+        elif urlsplit(url).hostname == "fetchrss.com":
+            feed = read_local_feed(url)
         else:
             feed = feedparser.parse(url)
 
