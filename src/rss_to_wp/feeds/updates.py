@@ -10,6 +10,18 @@ from rss_to_wp.rewriter.quality import normalized, plain_text
 SHERIFF = re.compile(r"https://(?:www\.)?facebook\.com/426605489668757/posts/\d+/?(?:\?.*)?$")
 BOOSTERS = re.compile(r"https://(?:www\.)?facebook\.com/1466705215464710/posts/\d+/?(?:\?.*)?$")
 HIGHWAY = re.compile(r"\b(?:hwy|highway)\.?\s*(\d+[a-z]?)\s+(north|south|east|west)\b")
+# The sheriff's short updates repeat the landmark but can omit a cross highway.
+# Keep these separate from the older, route-only lane announcements.
+LANDMARK = r"([a-z0-9][a-z0-9' -]{0,64}?)"
+LOCAL_CLOSURE = re.compile(
+    rf"road closure[.:]? {HIGHWAY.pattern} is (?:currently )?shut down near {LANDMARK}"
+    r"(?: and (?:hwy|highway)\.? \d+[a-z]?)? due to an accident[.!]?"
+    r"(?: we will update when the road ?way is clear and back open[.!]?)?"
+    r"(?: please use caution in the area[.!]?)?"
+)
+LOCAL_OPENING = re.compile(
+    rf"update[.:]? {HIGHWAY.pattern} near {LANDMARK} is back open to traffic[.!]?"
+)
 
 
 def outdated_closures(entries: list[dict]) -> set[str]:
@@ -32,7 +44,11 @@ def outdated_closures(entries: list[dict]) -> set[str]:
         if len(routes) != 1:
             continue
         route = routes.pop()
-        if ("roadway open" in text and re.search(r"\bhas (?:been )?cleared\b", text)
+        if opening := LOCAL_OPENING.fullmatch(text):
+            openings.setdefault(opening.groups(), []).append(when)
+        elif closure := LOCAL_CLOSURE.fullmatch(text):
+            closures.append((closure.groups(), when, link))
+        elif ("roadway open" in text and re.search(r"\bhas (?:been )?cleared\b", text)
                 and re.search(r"\blanes are (?:back )?open\b", text)
                 and not re.search(r"\b(?:one lane|partial\w*|remain\w*|closed|blocked)\b", text)):
             openings.setdefault(route, []).append(when)

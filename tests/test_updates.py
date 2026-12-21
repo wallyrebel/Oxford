@@ -15,6 +15,11 @@ BASE = "https://www.facebook.com/426605489668757/posts/"
 CLUB = "https://www.facebook.com/1466705215464710/posts/"
 CLOSE = "Roadway Shutdown. Accident on Hwy 7 South. North and southbound lanes are blocked."
 OPEN = "Roadway Open. The wreck on Highway 7 South has cleared. North and southbound lanes are back open."
+HILLTOP_CLOSE = (
+    "Road Closure<br>Hwy 7 South is currently shut down near Hilltop and Hwy 328 due to an accident. "
+    "We will update when the road way is clear and back open. Please use caution in the area."
+)
+HILLTOP_OPEN = "Update<br>Hwy 7 South near Hilltop is back open to traffic."
 WIN = ("Day 16 winner of the 30 Days of Christmas raffle is… Pat & Sam Smith ❤️ "
        "Thank you to Local Store for your gift donation!")
 POST = ('<p>Pat and Sam Smith won the Oxford Charger Booster Club drawing. '
@@ -26,8 +31,9 @@ def notice(key, minutes, summary):
     return dict(link=BASE + str(key), title="Alert", summary=summary, published=stamp.isoformat())
 
 
-def test_old_shutdown_cannot_follow_newer_reopening_even_on_retry(tmp_path, monkeypatch):
-    closed, opened = notice(1, 60, CLOSE), notice(2, 20, OPEN)
+@pytest.mark.parametrize("before,after", [(CLOSE, OPEN), (HILLTOP_CLOSE, HILLTOP_OPEN)])
+def test_old_shutdown_cannot_follow_newer_reopening_even_on_retry(tmp_path, monkeypatch, before, after):
+    closed, opened = notice(1, 60, before), notice(2, 20, after)
     assert outdated_closures([closed, opened]) == {closed["link"]}
     assert outdated_closures([opened, closed]) == {closed["link"]}
     feed = FeedConfig(name="Sheriff", url="https://example.org/feed")
@@ -38,6 +44,31 @@ def test_old_shutdown_cannot_follow_newer_reopening_even_on_retry(tmp_path, monk
     monkeypatch.setattr("rss_to_wp.cli.process_entry", publish)
     assert process_feed(feed, SimpleNamespace(timezone="UTC"), store, Mock(), None, False, 48, Mock()) == (0, 2, 0)
     publish.assert_not_called()
+
+
+@pytest.mark.parametrize("update", [
+    HILLTOP_OPEN.replace("Hilltop", "Hilltop Road"),
+    HILLTOP_OPEN.replace("South", "North"),
+    HILLTOP_OPEN.replace("Hwy 7", "Highway 17"),
+    HILLTOP_OPEN.replace("is back", "will be back"),
+    HILLTOP_OPEN.replace("back open", "partially back open"),
+    HILLTOP_OPEN + " One lane remains closed.",
+    OPEN,
+])
+def test_ambiguous_or_other_update_cannot_suppress_local_closure(update):
+    assert not outdated_closures([notice(1, 60, HILLTOP_CLOSE), notice(2, 11, update)])
+
+
+def test_landmark_requires_later_sheriff_update_within_window():
+    closed = notice(1, 60, HILLTOP_CLOSE)
+    opened = notice(2, 11, HILLTOP_OPEN.replace("Hwy", "Highway"))
+    assert outdated_closures([opened, closed]) == {closed["link"]}
+    assert not outdated_closures([closed, dict(opened, link=CLUB + "2")])
+    assert not outdated_closures([closed, notice(2, 61, HILLTOP_OPEN)])
+    assert not outdated_closures([notice(1, 500, HILLTOP_CLOSE), opened])
+    assert not outdated_closures([notice(1, 60, CLOSE), opened])
+    extra = HILLTOP_CLOSE + " A second accident has blocked another intersection."
+    assert not outdated_closures([notice(1, 60, extra), opened])
 
 
 @pytest.mark.parametrize("text", [OPEN.replace("South", "North"), OPEN.replace("7", "17"),
