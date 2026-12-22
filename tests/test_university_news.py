@@ -12,15 +12,29 @@ from rss_to_wp.university import SYNDICATOR, UM_AUTHOR
 from rss_to_wp.wordpress.client import WordPressClient
 
 
-def test_university_read_recovers_from_timeout(monkeypatch):
+@pytest.mark.parametrize("failure", [requests.ReadTimeout(), requests.ConnectionError(
+    "Connection aborted.", ConnectionResetError(104, "Connection reset by peer"))])
+def test_university_read_recovers_from_transient_failure(monkeypatch, failure):
     response = Mock(status_code=200)
-    fetch = Mock(side_effect=[requests.ReadTimeout(), response])
+    fetch = Mock(side_effect=[failure, response])
     monkeypatch.setattr(parser.requests, "get", fetch)
     monkeypatch.setattr(parser.time, "sleep", Mock())
     url = UM_AUTHOR + "feed/"
     assert parser.university_response(url) is response
     assert fetch.call_count == 2
     assert all(c.args == (url,) and not c.kwargs["allow_redirects"] for c in fetch.call_args_list)
+
+
+@pytest.mark.parametrize("failure, attempts", [
+    (requests.ConnectionError, 2), (requests.exceptions.SSLError, 1), (requests.exceptions.ProxyError, 1)
+])
+def test_university_connection_errors_are_bounded(monkeypatch, failure, attempts):
+    fetch = Mock(side_effect=failure("unavailable"))
+    monkeypatch.setattr(parser.requests, "get", fetch)
+    monkeypatch.setattr(parser.time, "sleep", Mock())
+    with pytest.raises(failure):
+        parser.university_response(UM_AUTHOR + "feed/")
+    assert fetch.call_count == attempts
 
 
 @pytest.mark.parametrize("status, attempts", [(403, 1), (404, 1), (429, 1), (502, 2), (503, 2), (504, 2)])

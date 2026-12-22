@@ -83,7 +83,9 @@ def university_response(url):
                                     headers={"User-Agent": "OxfordMSNews/1.0 (+https://oxfordmsnews.com/)"})
             response.raise_for_status()
             return response
-        except requests.Timeout:
+        except (requests.exceptions.SSLError, requests.exceptions.ProxyError):
+            raise
+        except (requests.Timeout, requests.ConnectionError):
             if attempt:
                 raise
         except requests.HTTPError as exc:
