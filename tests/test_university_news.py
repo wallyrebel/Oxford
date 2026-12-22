@@ -7,6 +7,7 @@ from rss_to_wp.config import FeedConfig
 from rss_to_wp.feeds import parser
 from rss_to_wp.feeds.filter import parse_entry_date
 from rss_to_wp.images.downloader import stock_query
+from rss_to_wp.rewriter.quality import EditorialSkipError, validate_draft
 from rss_to_wp.storage import DedupeStore
 from rss_to_wp.university import SYNDICATOR, UM_AUTHOR
 from rss_to_wp.wordpress.client import WordPressClient
@@ -91,6 +92,15 @@ def donor_feed(monkeypatch, body):
         <pubDate>Sat, 12 Dec 2026 12:00:00 GMT</pubDate>
         <content:encoded><![CDATA[{body}]]></content:encoded></item></channel></rss>"""
     monkeypatch.setattr(parser.requests, "get", Mock(return_value=Mock(status_code=200, content=xml.encode())))
+
+
+def test_shifted_donor_hours_are_not_necessarily_longer():
+    source = "Oxford Donor Center hours on December 24 are 7:30 AM–3:30 PM."
+    draft = dict(headline="Oxford donor center lists extended hours", paragraphs=[source], excerpt=source)
+    with pytest.raises(EditorialSkipError, match="duration"):
+        validate_draft(draft, source)
+    draft["headline"] = "Oxford donor center announces holiday hours"
+    assert validate_draft(draft, source)["headline"] == draft["headline"]
 
 
 def test_oxford_center_section_keeps_only_its_dated_hours(monkeypatch):

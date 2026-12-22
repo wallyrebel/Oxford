@@ -110,6 +110,10 @@ def validate_draft(draft: dict, source: str, context: str = "") -> dict:
     if not all(isinstance(p, str) and p.strip() for p in paragraphs):
         raise EditorialSkipError("empty_paragraph")
     combined = " ".join([draft["headline"], draft["excerpt"], *paragraphs])
+    if "oxford donor center" in source.casefold():
+        comparison = r"\b(?:extended|expanded|longer|shorter|reduced|shortened)\s+hours\b"
+        if re.search(comparison, combined, re.I) and not re.search(comparison, source, re.I):
+            raise EditorialSkipError("Give the donor center's exact times without inferring a change in duration.")
     missing_dates = calendar_dates(source) - calendar_dates(combined)
     if missing_dates:
         labels = sorted({match.group() for match in CALENDAR_DATE.finditer(source)
