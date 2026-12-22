@@ -93,6 +93,41 @@ def donor_feed(monkeypatch, body):
     monkeypatch.setattr(parser.requests, "get", Mock(return_value=Mock(status_code=200, content=xml.encode())))
 
 
+def test_oxford_center_section_keeps_only_its_dated_hours(monkeypatch):
+    donor_feed(monkeypatch, """
+        <h2>Flowood Donor Center</h2><p>115 Tree Street, Flowood, MS</p>
+        <h3>Holiday Hours of Operation</h3><ul><li>December 27 | 10 AM–3:30 PM</li></ul>
+        <h2>Oxford Donor Center</h2><p><strong>2627 West Oxford Loop, Suite C, Oxford, MS 38655</strong></p>
+        <h3>Holiday Hours of Operation</h3><ul>
+        <li><strong>December 21–23</strong> | 9 AM–5 PM</li>
+        <li>December 24 | 7:30 AM–3:30 PM</li><li>December 25 | CLOSED</li>
+        <li>December 27–28 | CLOSED</li><li>January 1 | 10 AM–3:30 PM</li></ul>
+        <h2>Other sites</h2><ul><li>January 2 | 7 AM–4 PM</li></ul>""")
+    entry, = parser.parse_feed(parser.BLOOD_NEWS).entries
+    assert entry.summary.splitlines()[1:] == [
+        "Oxford Donor Center", "2627 West Oxford Loop, Suite C, Oxford, MS 38655",
+        "December 21–23 | 9 AM–5 PM", "December 24 | 7:30 AM–3:30 PM",
+        "December 25 | CLOSED", "December 27–28 | CLOSED", "January 1 | 10 AM–3:30 PM",
+    ]
+    assert parse_entry_date(entry).date().isoformat() == "2026-12-12"
+
+
+@pytest.mark.parametrize("change", [
+    "<p>Flowood, MS</p>", "<h2>Flowood Donor Center</h2><p>Oxford, MS</p>",
+    "<p>Oxford, MS</p><h2>Oxford Donor Center</h2><p>Oxford, MS</p>",
+])
+def test_oxford_rejects_mixed_locations(monkeypatch, change):
+    donor_feed(monkeypatch, f"<h2>Oxford Donor Center</h2>{change}<h3>Holiday Hours of Operation</h3>"
+                            "<ul><li>December 25 | CLOSED</li></ul>")
+    assert parser.parse_feed(parser.BLOOD_NEWS) is None
+
+
+def test_oxford_never_silently_drops_a_bad_hours_row(monkeypatch):
+    donor_feed(monkeypatch, "<h2>Oxford Donor Center</h2><p>Oxford, MS</p><h3>Hours of Operation</h3>"
+                            "<ul><li>December 25 | CLOSED</li><li>December 26 | 9 AM–</li></ul>")
+    assert parser.parse_feed(parser.BLOOD_NEWS) is None
+
+
 @pytest.mark.parametrize("dash", ["–", "—", "-", " through "])
 def test_oxford_hours_include_the_complete_range_and_closures(monkeypatch, dash):
     donor_feed(monkeypatch, f"""<p>OXFORD DONOR CENTER<br>2627 West Oxford Loop, Suite C, Oxford, MS 38655</p>

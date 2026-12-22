@@ -30,6 +30,46 @@ HOURS_LINE = re.compile(
     rf"^{WEEKDAY}(?:\s*(?:[-–—]|through|to)\s*{WEEKDAY})?\s*,\s*"
     r"[A-Za-z.]+\s+\d{1,2}\b.*(?:\bclosed\b|\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?)", re.I
 )
+MONTH = r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+CLOCK = r"(?:0?[1-9]|1[0-2])(?::[0-5]\d)?\s*[ap]\.?m\.?"
+DATED_HOURS = re.compile(
+    rf"{MONTH}\s+{DAY}(?:\s*[-–—]\s*{DAY})?(?:,\s*\d{{4}})?\s*\|\s*"
+    rf"(?:closed|{CLOCK}\s*(?:[-–—]|to)\s*{CLOCK})", re.I
+)
+
+
+def oxford_hours(body):
+    """Keep an address and hours together, without crossing into another center."""
+    headings = [h for h in body.select("h2") if h.get_text(" ", strip=True).casefold() == "oxford donor center"]
+    if headings:
+        if len(headings) != 1:
+            raise ValueError("Ambiguous Oxford donor center sections")
+        section = headings[0].find_next_siblings(limit=3)
+        if len(section) != 3:
+            raise ValueError("Incomplete Oxford donor center section")
+        address, label, schedule = section
+        if (address.name != "p" or label.name != "h3"
+                or not re.fullmatch(r"(?:Holiday )?Hours of Operation", label.get_text(" ", strip=True), re.I)
+                or schedule.name not in {"ul", "ol"}
+                or not re.search(r"\bOxford,\s*MS\b", address.get_text(" ", strip=True), re.I)):
+            raise ValueError("Unrecognized Oxford donor center section")
+        center = "Oxford Donor Center\n" + address.get_text(" ", strip=True)
+        rows = [li.get_text(" ", strip=True) for li in schedule.find_all("li", recursive=False)]
+        if not rows or not all(DATED_HOURS.fullmatch(row) for row in rows):
+            raise ValueError("Unrecognized Oxford donor center hours")
+        return center, rows
+
+    center = next((p for p in body.select("p")
+                   if re.match(r"Oxford\s+Donor\s+Center\b", p.get_text(" ", strip=True), re.I)
+                   and re.search(r"Oxford,\s*MS\b", p.get_text(" ", strip=True), re.I)), None)
+    schedule = center.find_next_sibling() if center else None
+    if not schedule or schedule.name not in {"ul", "ol"}:
+        return None  # A drop-off address alone is not a donation schedule.
+    rows = [li.get_text(" ", strip=True) for li in schedule.find_all("li", recursive=False)]
+    if not rows or not all(HOURS_LINE.match(row) for row in rows):
+        raise ValueError("Unrecognized Oxford donor center hours")
+    return center.get_text(" ", strip=True), rows
 
 
 def oxford_blood_notices():
@@ -50,24 +90,26 @@ def oxford_blood_notices():
         body = BeautifulSoup(content, "html.parser")
         for tag in body.select("figure,img,script,style"):
             tag.decompose()
-        center = next((p for p in body.select("p")
-                       if re.match(r"Oxford\s+Donor\s+Center\b", p.get_text(" ", strip=True), re.I)
-                       and re.search(r"Oxford,\s*MS\b", p.get_text(" ", strip=True), re.I)), None)
-        if not center:
-            continue
-        schedule = center.find_next_sibling()
-        if not schedule or schedule.name not in {"ul", "ol"}:
-            continue  # A drop-off address alone is not a donation schedule.
-        hours = [li.get_text(" ", strip=True) for li in schedule.find_all("li", recursive=False)]
-        if (link.scheme != "https" or link.netloc != "msblood.com" or not entry.get("published_parsed")
-                or not hours or not all(HOURS_LINE.match(h) for h in hours)):
+        try:
+            location = oxford_hours(body)
+            if not location:
+                continue
+            center, hours = location
+            if link.scheme != "https" or link.netloc != "msblood.com" or not entry.get("published_parsed"):
+                raise ValueError("Missing donor notice identity or publication date")
+        except ValueError:
             malformed += 1
             logger.warning("blood_schedule_unrecognized", url=entry.get("link"))
             continue
         context = [p.get_text(" ", strip=True) for p in body.select("p")
                    if re.search(r"critically needed|must collect approximately", p.get_text(" ", strip=True), re.I)]
-        text = "\n".join([center.get_text(" ", strip=True), *hours, *context])
-        entries.append(feedparser.FeedParserDict(title="Oxford donor center schedule: " + entry.title, link=entry.link,
+        text = "\n".join([center, *hours, *context])
+        title = "Oxford donor center schedule: " + entry.title
+        if DATED_HOURS.fullmatch(hours[0]):
+            # The source headline can promote incentives for several locations.
+            title = "Oxford donor center hours and closures"
+            text = f"Mississippi Blood Services notice published {entry.published}\n{text}"
+        entries.append(feedparser.FeedParserDict(title=title, link=entry.link,
                        id=entry.link, published=entry.published,
                        published_parsed=entry.published_parsed, summary=text))
     if malformed and not entries:
