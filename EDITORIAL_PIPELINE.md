@@ -104,6 +104,22 @@ or deleting publication history can cause duplicate work. Rejected entries are a
 additive table, compatible with the old database. The old schedule remains recoverable
 in Git history. Reverting code restores the old weaker editorial checks.
 
+## Checking facts in source graphics
+
+The feed publisher rewrites the source text before choosing an image. A successful
+post can therefore miss information printed on a flyer. The twice-daily newsroom
+recovery shift checks both sources held for insufficient text and published Oxford
+briefs flagged for review by the network coverage report. This step depends on the
+desktop shift running.
+
+Match the original post ID to the configured feed and read its caption and images.
+Use the organizer's own listings to confirm dates, locations, prices and eligibility.
+Treat QR codes and links as leads. Check the destination before relying on it.
+If a brief already exists, check its current text and pending work before making
+a verified addition at the same URL. Preserve intervening edits. Check the public
+headline, full article and source link afterward. Keep conflicting details in
+editor notes.
+
 ## Scheduler recovery on September 8, 2026
 
 Use **Oxford News Publisher** (`.github/workflows/publish_news.yml`) in Actions.
