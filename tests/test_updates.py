@@ -20,6 +20,12 @@ HILLTOP_CLOSE = (
     "We will update when the road way is clear and back open. Please use caution in the area."
 )
 HILLTOP_OPEN = "Update<br>Hwy 7 South near Hilltop is back open to traffic."
+LANE_CLOSE = (
+    "Traffic Accident<br>Please slow down and use caution in the area of Hwy 6 west and county road "
+    "313 on the west bound side. The right lane is shut down at this time and traffic is being "
+    "directed into the left lane at this time."
+)
+LANE_OPEN = "Update<br>Hwy 6 west on the west bound side near county road 313 is back open."
 WIN = ("Day 16 winner of the 30 Days of Christmas raffle is… Pat & Sam Smith ❤️ "
        "Thank you to Local Store for your gift donation!")
 POST = ('<p>Pat and Sam Smith won the Oxford Charger Booster Club drawing. '
@@ -31,7 +37,9 @@ def notice(key, minutes, summary):
     return dict(link=BASE + str(key), title="Alert", summary=summary, published=stamp.isoformat())
 
 
-@pytest.mark.parametrize("before,after", [(CLOSE, OPEN), (HILLTOP_CLOSE, HILLTOP_OPEN)])
+@pytest.mark.parametrize("before,after", [
+    (CLOSE, OPEN), (HILLTOP_CLOSE, HILLTOP_OPEN), (LANE_CLOSE, LANE_OPEN),
+])
 def test_old_shutdown_cannot_follow_newer_reopening_even_on_retry(tmp_path, monkeypatch, before, after):
     closed, opened = notice(1, 60, before), notice(2, 20, after)
     assert outdated_closures([closed, opened]) == {closed["link"]}
@@ -44,6 +52,29 @@ def test_old_shutdown_cannot_follow_newer_reopening_even_on_retry(tmp_path, monk
     monkeypatch.setattr("rss_to_wp.cli.process_entry", publish)
     assert process_feed(feed, SimpleNamespace(timezone="UTC"), store, Mock(), None, False, 48, Mock()) == (0, 2, 0)
     publish.assert_not_called()
+
+
+@pytest.mark.parametrize("update", [
+    LANE_OPEN.replace("313", "313A"), LANE_OPEN.replace("west", "east"),
+    LANE_OPEN.replace("west bound", "eastbound"), LANE_OPEN.replace("6", "16"),
+    LANE_OPEN.replace("back open", "partially back open"),
+    LANE_OPEN + " The right lane remains closed.",
+    "Update Hwy 6 west near county road 313 is back open to traffic.",
+])
+def test_lane_clearance_requires_same_crossroad_and_side(update):
+    assert not outdated_closures([notice(1, 48, LANE_CLOSE), notice(2, 20, update)])
+
+
+def test_lane_diversion_requires_a_clear_newer_notice_from_the_sheriff():
+    closed = notice(1, 60, LANE_CLOSE)
+    opened = notice(2, 10, LANE_OPEN.replace("west bound", "westbound").replace("county road", "CR"))
+    assert outdated_closures([closed, opened]) == {closed["link"]}
+    assert not outdated_closures([closed, dict(opened, link=CLUB + "2")])
+    assert not outdated_closures([closed, notice(2, 75, LANE_OPEN)])
+    assert not outdated_closures([notice(1, 400, LANE_CLOSE), opened])
+    for bad in (LANE_CLOSE.replace("west bound", "east bound"),
+                LANE_CLOSE.replace("right lane", "left lane")):
+        assert not outdated_closures([notice(1, 60, bad), opened])
 
 
 @pytest.mark.parametrize("update", [

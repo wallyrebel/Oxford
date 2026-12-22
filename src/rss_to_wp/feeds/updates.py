@@ -22,6 +22,20 @@ LOCAL_CLOSURE = re.compile(
 LOCAL_OPENING = re.compile(
     rf"update[.:]? {HIGHWAY.pattern} near {LANDMARK} is back open to traffic[.!]?"
 )
+# A lane diversion can be reported as "Hwy 6 west and County Road 313
+# on the west bound side", then cleared with the road and side reversed.
+# Require both directions to agree and keep these keys separate from road closures.
+BOUND_SIDE = r"on the \2 ?bound side"
+COUNTY_ROAD = r"(?:county road|cr) (\d+[a-z]?)"
+DIVERSION = re.compile(
+    rf"traffic accident[.:]? please slow down and use caution in the area of {HIGHWAY.pattern} "
+    rf"(?:and|near) {COUNTY_ROAD} {BOUND_SIDE}[.!]? the (right|left) lane is shut down "
+    r"(?:at this time )?and traffic is being directed into the (right|left) lane(?: at this time)?[.!]?"
+)
+DIVERSION_CLEARED = re.compile(
+    rf"update[.:]? {HIGHWAY.pattern} {BOUND_SIDE} near {COUNTY_ROAD} "
+    r"is back open(?: to traffic)?[.!]?"
+)
 
 
 def outdated_closures(entries: list[dict]) -> set[str]:
@@ -44,7 +58,12 @@ def outdated_closures(entries: list[dict]) -> set[str]:
         if len(routes) != 1:
             continue
         route = routes.pop()
-        if opening := LOCAL_OPENING.fullmatch(text):
+        if cleared := DIVERSION_CLEARED.fullmatch(text):
+            openings.setdefault(("diversion", *cleared.groups()), []).append(when)
+        elif diversion := DIVERSION.fullmatch(text):
+            if diversion[4] != diversion[5]:
+                closures.append((("diversion", *diversion.group(1, 2, 3)), when, link))
+        elif opening := LOCAL_OPENING.fullmatch(text):
             openings.setdefault(opening.groups(), []).append(when)
         elif closure := LOCAL_CLOSURE.fullmatch(text):
             closures.append((closure.groups(), when, link))
