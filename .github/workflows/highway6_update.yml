@@ -1,0 +1,37 @@
+name: Reconcile December 21 Highway 6 notices
+on:
+  workflow_dispatch:
+    inputs:
+      apply_update:
+        type: boolean
+        default: false
+        description: Add the verified reopening to the original, unchanged closure notice
+permissions:
+  contents: read
+concurrency:
+  group: oxford-highway6-6033
+  cancel-in-progress: false
+jobs:
+  reconcile:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Run the Oxford publishing safeguards
+        run: |
+          pip install -e . pytest
+          python -m pytest -q
+      - name: Check both reports and the original publication times
+        env:
+          WORDPRESS_BASE_URL: ${{ secrets.WORDPRESS_BASE_URL }}
+          WORDPRESS_USERNAME: ${{ secrets.WORDPRESS_USERNAME }}
+          WORDPRESS_APP_PASSWORD: ${{ secrets.WORDPRESS_APP_PASSWORD }}
+          APPLY_UPDATE: ${{ inputs.apply_update }}
+        run: python highway6_update.py
