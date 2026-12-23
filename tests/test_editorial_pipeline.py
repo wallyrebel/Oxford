@@ -128,6 +128,36 @@ def with_excerpt(value):
     return package().replace("Reporting notes:", f"Newsroom excerpt: {value}\nReporting notes:")
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+def test_graphic_rows_only_come_from_reporting_notes_and_checker_can_reject(accepted):
+    lines = ["Graphic transcript:", SOURCE, "Building A: 6 rooms", "Building B: 5 rooms"]
+    submission = with_excerpt("School closure notice.").replace(SOURCE, "\n".join(lines))
+    obj = rewriter([facts(), {"approved": accepted, "issues": [] if accepted else ["conflict"]}])
+    if accepted:
+        article = obj.rewrite(submission, TITLE, records_feed=True)
+        assert "Building A" not in article["body"]
+    else:
+        with pytest.raises(EditorialSkipError, match="checker_rejected"):
+            obj.rewrite(submission, TITLE, records_feed=True)
+    check = obj.client.chat.completions.create.call_args_list[-1].kwargs
+    prompt, message = check["messages"]
+    assert prompt["content"].startswith(CHECK_PROMPT)
+    assert "swapped counts" in prompt["content"]
+    evidence = json.loads(message["content"])
+    assert evidence["source_rows"] == lines
+    assert evidence["source_text"] == " ".join(lines)
+    assert not evidence["original_title"]
+    assert check["model"] == obj.check_model
+
+
+def test_graphic_rows_do_not_override_numeric_checks():
+    submission = with_excerpt("32 buildings will close.").replace(
+        SOURCE, "Graphic transcript:\n" + SOURCE + "\nBuilding A: 6 rooms"
+    )
+    with pytest.raises(EditorialSkipError, match="unsupported_numeric_detail"):
+        rewriter([facts()]).rewrite(submission, TITLE, records_feed=True)
+
+
 def test_editor_excerpt_is_checked_without_becoming_evidence_or_body_copy():
     excerpt = DRAFT["excerpt"]
     obj = rewriter([facts(), {"approved": True, "issues": []}])
@@ -487,3 +517,16 @@ def test_rss_dates_are_utc_and_future_entries_are_excluded():
     )
     assert parse_entry_date(parsed.entries[0]).hour == 12
     assert not is_within_window(datetime.now(timezone.utc) + timedelta(days=1))
+
+
+@pytest.mark.parametrize("at", ["9 a.m.", "9 AM", "9am"])
+def test_whole_hour_preserves_the_time_on_a_notice(at):
+    article = {**DRAFT, "paragraphs": [f"Schools will close at {at} on Sept. 7."]}
+    validate_draft(article, SOURCE + " Closing time: 9:00 AM.")
+
+
+@pytest.mark.parametrize("detail", ["9 p.m.", "9:30 a.m.", "9 meetings", "$9 fee", "8 a.m."])
+def test_whole_hour_does_not_support_a_different_fact(detail):
+    article = {**DRAFT, "paragraphs": [f"Sept. 7 notice: {detail}"]}
+    with pytest.raises(EditorialSkipError, match="unsupported_numeric_detail"):
+        validate_draft(article, SOURCE + " Closing time: 9:00 AM.")

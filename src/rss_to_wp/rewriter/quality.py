@@ -64,6 +64,23 @@ def source_fingerprint(title: str, content: str) -> str:
     return hashlib.sha256(normalized(title + " " + plain_text(content)).encode()).hexdigest()
 
 
+# Only expand a whole hour in a clock expression when the source gives
+# exactly that time and meridiem. A time cannot also substantiate a count.
+WHOLE_HOUR = re.compile(r"(?<![\w:.,])(?P<hour>1[0-2]|[1-9])\s*(?P<half>[ap])\.?m\b", re.I)
+EXACT_HOUR = re.compile(r"(?<![\w:.,])(?P<hour>1[0-2]|[1-9]):00\s*(?P<half>[ap])\.?m\b", re.I)
+
+
+def expand_supported_hours(draft: str, source: str) -> str:
+    clock = {(m["hour"], m["half"].lower()) for m in EXACT_HOUR.finditer(source)}
+
+    def expand(match: re.Match) -> str:
+        if (match["hour"], match["half"].lower()) in clock:
+            return match["hour"] + ":00 " + match["half"] + "m"
+        return match.group()
+
+    return WHOLE_HOUR.sub(expand, draft)
+
+
 def numeric_details(text: str) -> set[str]:
     # Preserve the value when AP style changes "7th" to "7" or "1,000" to "1000".
     return {
@@ -144,7 +161,7 @@ def validate_draft(draft: dict, source: str, context: str = "") -> dict:
     ):
         raise EditorialSkipError("wrong_school_district")
     # The model checker also checks names, spelled-out numbers, dates and attribution.
-    unsupported = numeric_details(combined) - numeric_details(source)
+    unsupported = numeric_details(expand_supported_hours(combined, source)) - numeric_details(source)
     if unsupported:
         raise EditorialSkipError("unsupported_numeric_detail: " + ", ".join(sorted(unsupported)))
     for quote in re.findall(r'[“"]([^“”"]{12,})[”"]', combined):

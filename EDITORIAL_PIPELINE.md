@@ -115,6 +115,16 @@ desktop shift running.
 Match the original post ID to the configured feed and read its caption and images.
 Use the organizer's own listings to confirm dates, locations, prices and eligibility.
 Treat QR codes and links as leads. Check the destination before relying on it.
+For an image with verified labels and values, start the reporting notes with
+`Graphic transcript:` on its own line. Keep one field or grid row per line.
+Include the original source, publication date and any verified caption separately.
+The checker gets those rows as well as the normalized source text. Its verdict
+is still required. Keep the proposed headline, excerpt and copy out of these notes.
+Only use this format after inspecting the original image.
+
+A clock reading such as 9 a.m. can match 9:00 AM in the evidence. This does
+not supply evidence for a count of nine or an event at 9 p.m.
+
 If a brief already exists, check its current text and pending work before making
 a verified addition at the same URL. Preserve intervening edits. Check the public
 headline, full article and source link afterward. Keep conflicting details in
