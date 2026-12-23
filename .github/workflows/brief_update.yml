@@ -1,0 +1,37 @@
+name: Add prize and entry details to two Oxford briefs
+on:
+  workflow_dispatch:
+    inputs:
+      apply_update:
+        type: boolean
+        default: false
+        description: Update only unchanged Oxford articles 6066 and 6070
+permissions:
+  contents: read
+concurrency:
+  group: oxford-news-publisher
+  cancel-in-progress: false
+jobs:
+  reconcile:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Run the Oxford publishing safeguards
+        run: |
+          pip install -r requirements.txt pytest
+          PYTHONPATH=src python -m pytest -q
+      - name: Check Oxford public content and metadata before correction
+        env:
+          WORDPRESS_BASE_URL: ${{ secrets.WORDPRESS_BASE_URL }}
+          WORDPRESS_USERNAME: ${{ secrets.WORDPRESS_USERNAME }}
+          WORDPRESS_APP_PASSWORD: ${{ secrets.WORDPRESS_APP_PASSWORD }}
+          APPLY_UPDATE: ${{ inputs.apply_update }}
+        run: PYTHONPATH=src python brief_update.py
