@@ -122,6 +122,15 @@ The checker gets those rows as well as the normalized source text. Its verdict
 is still required. Keep the proposed headline, excerpt and copy out of these notes.
 Only use this format after inspecting the original image.
 
+For wrestling photos without results, check the school schedule and the
+official tournament brackets. Start the reporting notes with `Wrestling results:`
+on its own line and keep one bout per line. Include the school labels from
+the results. Record the date, weight, round, winner, loser,
+method and elapsed time for each bout used in the story. Check the placement
+match before assigning a place. The checker compares the bouts separately
+and distinguishes pins from technical falls. An unresolved result stays
+with the editor. A photo alone cannot identify a wrestler or prove a finish.
+
 A clock reading such as 9 a.m. can match 9:00 AM in the evidence. This does
 not supply evidence for a count of nine or an event at 9 p.m.
 

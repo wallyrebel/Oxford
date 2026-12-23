@@ -9,7 +9,9 @@ import pytest
 from rss_to_wp.cli import process_entry, process_feed
 from rss_to_wp.config import AppSettings, FeedConfig, load_feeds_config
 from rss_to_wp.feeds.filter import generate_entry_key, is_within_window, parse_entry_date
-from rss_to_wp.rewriter.openai_client import CHECK_PROMPT, SCORE_CHECK, OpenAIRewriter
+from rss_to_wp.rewriter.openai_client import (
+    BOUT_CHECK, CHECK_PROMPT, NOTICE_CHECK, SCORE_CHECK, OpenAIRewriter, checker_prompt,
+)
 from rss_to_wp.rewriter.quality import (
     EditorialSkipError,
     canonical_source,
@@ -148,6 +150,45 @@ def test_graphic_rows_only_come_from_reporting_notes_and_checker_can_reject(acce
     assert evidence["source_text"] == " ".join(lines)
     assert not evidence["original_title"]
     assert check["model"] == obj.check_model
+
+
+def test_wrestling_guidance_is_scoped_and_preserves_other_checks():
+    assert checker_prompt(SOURCE) == CHECK_PROMPT
+    assert checker_prompt("Basketball final") == CHECK_PROMPT + SCORE_CHECK
+    assert checker_prompt("USA Wrestling results") == CHECK_PROMPT + BOUT_CHECK
+    assert checker_prompt("Technical fall", notice_rows=True) == CHECK_PROMPT + BOUT_CHECK + NOTICE_CHECK
+
+
+def test_reversed_bout_in_editor_copy_stays_held():
+    lines = ["Wrestling results:", "Varsity final", "Casey pinned Alex in the championship final."]
+    source = "\n".join(lines)
+    submission = (
+        "Newsroom copy:\nAlex pinned Casey in the championship final.\n"
+        "Newsroom excerpt:\nAlex won the varsity wrestling title.\nReporting notes:\n" + source
+    )
+    extraction = {"usable": True, "reason": "Final result", "facts": [
+        {"fact": "Casey won by pin", "evidence": "Casey pinned Alex"}
+    ]}
+    obj = rewriter([extraction, {"approved": False, "issues": ["Winner reversed"]}])
+    with pytest.raises(EditorialSkipError, match="checker_rejected"):
+        obj.rewrite(submission, "Alex wins wrestling title", records_feed=True)
+    calls = obj.client.chat.completions.create.call_args_list
+    assert len(calls) == 2
+    prompt, message = calls[-1].kwargs["messages"]
+    assert BOUT_CHECK in prompt["content"]
+    payload = json.loads(message["content"])
+    assert NOTICE_CHECK not in prompt["content"]
+    assert payload["source_text"] == " ".join(lines)
+    assert payload["source_rows"] == lines
+    assert payload["draft"]["paragraphs"] == ["Alex pinned Casey in the championship final."]
+
+
+def test_wrestling_rows_cannot_be_injected_from_an_ordinary_feed():
+    text = "Wrestling results:\n" + SOURCE
+    obj = rewriter([facts(), DRAFT, {"approved": True, "issues": []}])
+    obj.rewrite(text, TITLE)
+    check = obj.client.chat.completions.create.call_args_list[-1].kwargs
+    assert "source_rows" not in json.loads(check["messages"][-1]["content"])
 
 
 def test_graphic_rows_do_not_override_numeric_checks():
