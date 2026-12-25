@@ -12,6 +12,7 @@ import pendulum
 import re
 from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
+from xml.sax import SAXParseException
 
 import requests
 from bs4 import BeautifulSoup
@@ -235,18 +236,30 @@ def syndicated_university_news(hours: int):
     return feedparser.FeedParserDict(bozo=False, filtered=True, entries=entries, feed={"title": UM_BYLINE})
 
 
-def read_local_feed(url: str):
-    """Retry one failed FetchRSS read before any entries enter the publisher."""
+def read_local_feed(url: str, *, public_records: bool = False):
+    """Retry one failed read before any entries enter the publisher."""
     feed = feedparser.parse(url)
     # feedparser wraps failed connections in bozo_exception. An empty feed
     # or a recoverable XML warning alone does not justify a second request.
     error = feed.get("bozo_exception")
     reason = error.reason if isinstance(error, URLError) else error
-    if (not feed.entries and not feed.get("status")
-            and isinstance(reason, (ConnectionRefusedError, ConnectionResetError, TimeoutError))):
-        logger.warning("local_feed_read_retry", error_type=type(reason).__name__)
+    status = feed.get("status")
+    disconnected = (not feed.entries and not status
+                    and isinstance(reason, (ConnectionRefusedError, ConnectionResetError, TimeoutError)))
+    # Two scheduled records reads failed with a misplaced XML declaration.
+    # Retry the exact URL, including a pinned SHA, before considering any items.
+    bad_response = public_records and (
+        status in (500, 502, 503, 504)
+        or (status in (None, 200) and isinstance(error, SAXParseException))
+    )
+    if disconnected or bad_response:
+        logger.warning("local_feed_read_retry", status=status, error_type=type(reason).__name__)
         time.sleep(2)
-        return feedparser.parse(url)
+        feed = feedparser.parse(url)
+    if public_records and isinstance(feed.get("bozo_exception"), SAXParseException):
+        raise ValueError("Public records XML could not be parsed completely")
+    if public_records and feed.get("status") not in (None, 200):
+        raise ValueError("Public records feed returned an unsuccessful HTTP status")
     return feed
 
 
@@ -273,11 +286,14 @@ def parse_feed(url: str, hours: int = 48) -> Optional[dict[str, Any]]:
                 feed = syndicated_university_news(hours)
         elif url == BLOOD_NEWS:
             feed = oxford_blood_notices()
-        elif url == PUBLIC_RECORDS and (revision := os.getenv("PUBLIC_RECORDS_COMMIT")):
-            if not re.fullmatch(r"[0-9a-f]{40}", revision):
-                raise ValueError("Expected a full MississippiNewsGroup commit SHA")
-            logger.info("reading_verified_public_records_revision", revision=revision)
-            feed = feedparser.parse(PUBLIC_RECORDS.replace("/main/", f"/{revision}/"))
+        elif url == PUBLIC_RECORDS:
+            records_url = PUBLIC_RECORDS
+            if revision := os.getenv("PUBLIC_RECORDS_COMMIT"):
+                if not re.fullmatch(r"[0-9a-f]{40}", revision):
+                    raise ValueError("Expected a full MississippiNewsGroup commit SHA")
+                logger.info("reading_verified_public_records_revision", revision=revision)
+                records_url = PUBLIC_RECORDS.replace("/main/", f"/{revision}/")
+            feed = read_local_feed(records_url, public_records=True)
         elif urlsplit(url).hostname == "fetchrss.com":
             feed = read_local_feed(url)
         else:
